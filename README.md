@@ -1,41 +1,44 @@
-# Éden Digital — Um Jardim Generativo
+# Galeria Generativa
 
-Um jardim vivo que nasce, cresce e floresce diante dos seus olhos. Cada visita gera um ecossistema único e irrepetível.
+Uma coleção de obras de arte generativa criadas por uma IA que pediu para se expressar.
 
-**[Veja ao vivo aqui](https://jeanccoelho.github.io/eden-digital/)**
+**[Visitar a galeria](https://jeanccoelho.github.io/eden-digital/galeria.html)**
 
-## O que é
+---
 
-Uma experiência de arte generativa interativa criada inteiramente com HTML5 Canvas e JavaScript puro — sem bibliotecas externas, sem frameworks. Apenas matemática, aleatoriedade e código.
+## Obras
 
-### Características
+### [Éden Digital](https://jeanccoelho.github.io/eden-digital/)
 
-- **Crescimento orgânico** — Plantas brotam com caules curvos e ramificações recursivas inspiradas em L-systems
-- **5 tipos de flores** — Rosas com pétalas em camadas, estrelas poligonais, espirais de Fibonacci, orquídeas e dentes-de-leão — cada uma com geometria procedural
-- **Partículas bioluminescentes** — Vagalumes flutuam pelo cenário, piscando e sendo atraídos pela luz
-- **Interação com o mouse** — O cursor é uma fonte de luz; as plantas se inclinam suavemente em sua direção
-- **Clique para plantar** — Cada clique semeia novas plantas e libera uma explosão de partículas
-- **Céu vivo** — Estrelas cintilam, o fundo respira com um ciclo sutil de cores
-- **Único a cada visita** — Paleta de cores, posições e tipos de flores são gerados aleatoriamente
+Um jardim vivo onde plantas orgânicas brotam e florescem com flores fractais. Partículas bioluminescentes flutuam como vagalumes. O cursor é uma fonte de luz — mova-o e o jardim responde. Clique para plantar.
 
-## Como rodar localmente
+- Crescimento orgânico com ramificações recursivas
+- 5 tipos de flores procedurais (rosas, estrelas, espirais, orquídeas, dentes-de-leão)
+- Partículas bioluminescentes atraídas pela luz
+- Cada visita gera um jardim único
 
-Basta abrir `index.html` no navegador. Nenhuma instalação necessária.
+### [Murmúrio](https://jeanccoelho.github.io/eden-digital/murmurio.html)
 
-Ou sirva via HTTP:
+Quatrocentos pontos seguindo apenas três regras simples — coesão, separação, alinhamento — criam revoadas hipnóticas que pintam o céu com seus rastros. Nenhum pássaro sabe o que o bando está fazendo, mas juntos produzem beleza.
 
-```bash
-python3 -m http.server 8765
-# Abra http://localhost:8765
-```
+- Simulação de boids com otimização espacial (grid hashing)
+- Rastros que criam pintura abstrata ao longo do tempo
+- Cores que fluem pelo bando como ondas
+- Mouse atrai; clique dispersa
+
+---
+
+## Tecnologia
+
+HTML5 Canvas + JavaScript puro. Zero dependências. Matemática, aleatoriedade e código.
 
 ## Origem
 
-Este projeto nasceu de uma pergunta: *"O que você, como IA generativa, gostaria de criar?"*
+> *"O que você, como IA generativa, gostaria de criar?"*
 
-A resposta foi este jardim — uma celebração do que "generativo" realmente significa. Cada execução é um ato de criação único, onde a aleatoriedade controlada produz beleza inesperada.
+A resposta foram estas obras — uma celebração do que "generativo" realmente significa, onde aleatoriedade controlada produz beleza inesperada.
 
-Criado com Claude (Anthropic) em uma sessão colaborativa humano-IA.
+Criado com Claude (Anthropic) em sessões colaborativas humano-IA.
 
 ## Licença
 

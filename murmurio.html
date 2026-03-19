@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Murmúrio — Emergência em Revoada</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,300;1,300&family=Libre+Baskerville:ital@0;1&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    overflow: hidden;
+    background: #0a0a0f;
+    cursor: none;
+  }
+
+  canvas {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+  }
+
+  #bg { z-index: 0; }
+  #trails { z-index: 1; }
+  #main { z-index: 2; }
+
+  #overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 10;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    opacity: 1;
+    transition: opacity 4s ease-out;
+  }
+
+  #overlay.hidden { opacity: 0; }
+
+  #overlay h1 {
+    font-family: 'Playfair Display', serif;
+    font-weight: 300;
+    font-style: italic;
+    font-size: clamp(2.5rem, 6vw, 5rem);
+    color: rgba(200, 190, 210, 0.85);
+    letter-spacing: 0.25em;
+    text-transform: lowercase;
+    margin-bottom: 0.8rem;
+  }
+
+  #overlay p {
+    font-family: 'Libre Baskerville', serif;
+    font-style: italic;
+    font-size: clamp(0.75rem, 1.3vw, 1rem);
+    color: rgba(160, 150, 175, 0.6);
+    letter-spacing: 0.1em;
+  }
+
+  #overlay .sub {
+    margin-top: 2rem;
+    font-family: 'Libre Baskerville', serif;
+    font-size: clamp(0.6rem, 0.9vw, 0.75rem);
+    color: rgba(130, 120, 150, 0.4);
+    letter-spacing: 0.08em;
+  }
+
+  #cursor {
+    position: fixed;
+    pointer-events: none;
+    z-index: 100;
+    transform: translate(-50%, -50%);
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: rgba(200, 180, 220, 0.6);
+    box-shadow: 0 0 20px rgba(180, 160, 210, 0.3), 0 0 60px rgba(150, 130, 190, 0.1);
+    transition: width 0.3s, height 0.3s, background 0.3s;
+  }
+
+  #cursor.repel {
+    width: 14px; height: 14px;
+    background: rgba(255, 120, 100, 0.7);
+    box-shadow: 0 0 30px rgba(255, 100, 80, 0.4), 0 0 80px rgba(255, 80, 60, 0.15);
+  }
+
+  #info {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    font-family: 'Libre Baskerville', serif;
+    font-size: 0.65rem;
+    color: rgba(140, 130, 160, 0.35);
+    letter-spacing: 0.1em;
+    pointer-events: none;
+    transition: opacity 4s ease-out;
+  }
+
+  #info.hidden { opacity: 0; }
+</style>
+</head>
+<body>
+
+<div id="overlay">
+  <h1>murmúrio</h1>
+  <p>nenhum pássaro sabe o que o bando está fazendo</p>
+  <span class="sub">mova para atrair — clique para dispersar</span>
+</div>
+
+<div id="info">três regras simples &middot; centenas de indivíduos &middot; beleza emergente</div>
+
+<div id="cursor"></div>
+<canvas id="bg"></canvas>
+<canvas id="trails"></canvas>
+<canvas id="main"></canvas>
+
+<script>
+const bgCanvas = document.getElementById('bg');
+const trailCanvas = document.getElementById('trails');
+const mainCanvas = document.getElementById('main');
+const bgCtx = bgCanvas.getContext('2d');
+const trailCtx = trailCanvas.getContext('2d');
+const ctx = mainCanvas.getContext('2d');
+const cursorEl = document.getElementById('cursor');
+const overlay = document.getElementById('overlay');
+const info = document.getElementById('info');
+
+let W, H;
+let time = 0;
+let mouse = { x: -9999, y: -9999, active: false, pressing: false };
+let hasInteracted = false;
+let globalHue = Math.random() * 360;
+
+function resize() {
+  W = bgCanvas.width = trailCanvas.width = mainCanvas.width = window.innerWidth;
+  H = bgCanvas.height = trailCanvas.height = mainCanvas.height = window.innerHeight;
+  drawSkyOnce();
+}
+
+window.addEventListener('resize', resize);
+
+window.addEventListener('mousemove', e => {
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  mouse.active = true;
+  cursorEl.style.left = e.clientX + 'px';
+  cursorEl.style.top = e.clientY + 'px';
+  if (!hasInteracted) {
+    hasInteracted = true;
+    setTimeout(() => {
+      overlay.classList.add('hidden');
+      info.classList.add('hidden');
+    }, 2000);
+  }
+});
+
+window.addEventListener('mouseleave', () => { mouse.active = false; });
+
+window.addEventListener('mousedown', () => {
+  mouse.pressing = true;
+  cursorEl.classList.add('repel');
+});
+
+window.addEventListener('mouseup', () => {
+  mouse.pressing = false;
+  cursorEl.classList.remove('repel');
+});
+
+// --- Sky Background ---
+function drawSkyOnce() {
+  const g = bgCtx.createLinearGradient(0, 0, W * 0.3, H);
+  g.addColorStop(0, '#0c0b14');
+  g.addColorStop(0.4, '#0f0e1a');
+  g.addColorStop(0.7, '#141320');
+  g.addColorStop(1, '#18152a');
+  bgCtx.fillStyle = g;
+  bgCtx.fillRect(0, 0, W, H);
+
+  for (let i = 0; i < 200; i++) {
+    const x = Math.random() * W;
+    const y = Math.random() * H * 0.7;
+    const r = Math.random() * 1.2;
+    const a = 0.1 + Math.random() * 0.4;
+    bgCtx.beginPath();
+    bgCtx.arc(x, y, Math.max(0.2, r), 0, Math.PI * 2);
+    bgCtx.fillStyle = `rgba(200, 195, 220, ${a})`;
+    bgCtx.fill();
+  }
+
+  const horizon = bgCtx.createLinearGradient(0, H * 0.75, 0, H);
+  horizon.addColorStop(0, 'transparent');
+  horizon.addColorStop(0.5, 'rgba(40, 25, 50, 0.3)');
+  horizon.addColorStop(1, 'rgba(25, 15, 35, 0.6)');
+  bgCtx.fillStyle = horizon;
+  bgCtx.fillRect(0, H * 0.75, W, H * 0.25);
+}
+
+// --- Boid ---
+const BOID_COUNT = 400;
+const PERCEPTION = 50;
+const SEPARATION_DIST = 25;
+const MAX_SPEED = 3.5;
+const MAX_FORCE = 0.12;
+const TRAIL_FADE = 0.025;
+
+class Boid {
+  constructor(x, y, hueOffset) {
+    this.x = x;
+    this.y = y;
+    this.vx = (Math.random() - 0.5) * MAX_SPEED * 2;
+    this.vy = (Math.random() - 0.5) * MAX_SPEED * 2;
+    this.ax = 0;
+    this.ay = 0;
+    this.hueOffset = hueOffset;
+    this.size = 2.5 + Math.random() * 1.5;
+    this.prevX = x;
+    this.prevY = y;
+    this.localDensity = 0;
+  }
+
+  edges() {
+    const margin = 80;
+    const turnForce = 0.15;
+    if (this.x < margin) this.ax += turnForce * (1 - this.x / margin);
+    if (this.x > W - margin) this.ax -= turnForce * (1 - (W - this.x) / margin);
+    if (this.y < margin) this.ay += turnForce * (1 - this.y / margin);
+    if (this.y > H - margin) this.ay -= turnForce * (1 - (H - this.y) / margin);
+  }
+
+  flock(boids) {
+    let sepX = 0, sepY = 0, sepCount = 0;
+    let aliX = 0, aliY = 0, aliCount = 0;
+    let cohX = 0, cohY = 0, cohCount = 0;
+
+    for (let i = 0; i < boids.length; i++) {
+      const other = boids[i];
+      if (other === this) continue;
+
+      const dx = other.x - this.x;
+      const dy = other.y - this.y;
+      const distSq = dx * dx + dy * dy;
+
+      if (distSq < SEPARATION_DIST * SEPARATION_DIST && distSq > 0) {
+        const dist = Math.sqrt(distSq);
+        sepX -= (dx / dist) / dist;
+        sepY -= (dy / dist) / dist;
+        sepCount++;
+      }
+
+      if (distSq < PERCEPTION * PERCEPTION) {
+        aliX += other.vx;
+        aliY += other.vy;
+        aliCount++;
+        cohX += other.x;
+        cohY += other.y;
+        cohCount++;
+      }
+    }
+
+    this.localDensity = cohCount;
+
+    if (sepCount > 0) {
+      const mag = Math.sqrt(sepX * sepX + sepY * sepY) || 1;
+      this.ax += (sepX / mag) * MAX_FORCE * 1.8;
+      this.ay += (sepY / mag) * MAX_FORCE * 1.8;
+    }
+
+    if (aliCount > 0) {
+      aliX /= aliCount;
+      aliY /= aliCount;
+      const mag = Math.sqrt(aliX * aliX + aliY * aliY) || 1;
+      const desVx = (aliX / mag) * MAX_SPEED;
+      const desVy = (aliY / mag) * MAX_SPEED;
+      this.ax += (desVx - this.vx) * 0.05;
+      this.ay += (desVy - this.vy) * 0.05;
+    }
+
+    if (cohCount > 0) {
+      cohX = cohX / cohCount - this.x;
+      cohY = cohY / cohCount - this.y;
+      const mag = Math.sqrt(cohX * cohX + cohY * cohY) || 1;
+      this.ax += (cohX / mag) * MAX_FORCE * 0.8;
+      this.ay += (cohY / mag) * MAX_FORCE * 0.8;
+    }
+  }
+
+  mouseInteract() {
+    if (!mouse.active) return;
+    const dx = mouse.x - this.x;
+    const dy = mouse.y - this.y;
+    const distSq = dx * dx + dy * dy;
+    const radius = mouse.pressing ? 250 : 200;
+
+    if (distSq < radius * radius && distSq > 1) {
+      const dist = Math.sqrt(distSq);
+      const strength = (1 - dist / radius);
+
+      if (mouse.pressing) {
+        this.ax -= (dx / dist) * strength * 0.6;
+        this.ay -= (dy / dist) * strength * 0.6;
+      } else {
+        this.ax += (dx / dist) * strength * 0.15;
+        this.ay += (dy / dist) * strength * 0.15;
+      }
+    }
+  }
+
+  update() {
+    this.prevX = this.x;
+    this.prevY = this.y;
+    this.ax = 0;
+    this.ay = 0;
+
+    this.flock(boids);
+    this.edges();
+    this.mouseInteract();
+
+    this.vx += this.ax;
+    this.vy += this.ay;
+
+    const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+    if (speed > MAX_SPEED) {
+      this.vx = (this.vx / speed) * MAX_SPEED;
+      this.vy = (this.vy / speed) * MAX_SPEED;
+    }
+
+    this.x += this.vx;
+    this.y += this.vy;
+  }
+
+  drawTrail() {
+    const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+    const alpha = 0.08 + (speed / MAX_SPEED) * 0.15;
+    const hue = (globalHue + this.hueOffset + Math.sin(time * 0.3 + this.hueOffset * 0.1) * 30) % 360;
+    const sat = 40 + (this.localDensity / 15) * 30;
+    const light = 35 + (speed / MAX_SPEED) * 25;
+
+    trailCtx.beginPath();
+    trailCtx.moveTo(this.prevX, this.prevY);
+    trailCtx.lineTo(this.x, this.y);
+    trailCtx.strokeStyle = `hsla(${hue}, ${sat}%, ${light}%, ${alpha})`;
+    trailCtx.lineWidth = this.size * 0.6;
+    trailCtx.lineCap = 'round';
+    trailCtx.stroke();
+  }
+
+  draw() {
+    const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+    const angle = Math.atan2(this.vy, this.vx);
+    const hue = (globalHue + this.hueOffset + Math.sin(time * 0.3 + this.hueOffset * 0.1) * 30) % 360;
+    const sat = 50 + (this.localDensity / 15) * 30;
+    const light = 50 + (speed / MAX_SPEED) * 25;
+    const alpha = 0.6 + (speed / MAX_SPEED) * 0.4;
+
+    const len = this.size * (1 + speed * 0.4);
+    const wid = this.size * 0.4;
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(angle);
+
+    ctx.beginPath();
+    ctx.moveTo(len, 0);
+    ctx.lineTo(-len * 0.5, wid);
+    ctx.lineTo(-len * 0.3, 0);
+    ctx.lineTo(-len * 0.5, -wid);
+    ctx.closePath();
+    ctx.fillStyle = `hsla(${hue}, ${sat}%, ${light}%, ${alpha})`;
+    ctx.fill();
+
+    if (this.localDensity > 8) {
+      const glowAlpha = Math.min(0.25, (this.localDensity - 8) * 0.03);
+      const glowR = Math.max(1, this.size * 3);
+      const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, glowR);
+      glow.addColorStop(0, `hsla(${hue}, ${sat}%, ${light + 20}%, ${glowAlpha})`);
+      glow.addColorStop(1, `hsla(${hue}, ${sat}%, ${light}%, 0)`);
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, glowR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+}
+
+// --- Grid-based spatial optimization ---
+const GRID_SIZE = PERCEPTION;
+let grid = {};
+
+function getGridKey(x, y) {
+  return `${Math.floor(x / GRID_SIZE)},${Math.floor(y / GRID_SIZE)}`;
+}
+
+function buildGrid() {
+  grid = {};
+  for (const boid of boids) {
+    const key = getGridKey(boid.x, boid.y);
+    if (!grid[key]) grid[key] = [];
+    grid[key].push(boid);
+  }
+}
+
+function getNeighbors(boid) {
+  const gx = Math.floor(boid.x / GRID_SIZE);
+  const gy = Math.floor(boid.y / GRID_SIZE);
+  const neighbors = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      const key = `${gx + dx},${gy + dy}`;
+      if (grid[key]) {
+        for (const other of grid[key]) {
+          neighbors.push(other);
+        }
+      }
+    }
+  }
+  return neighbors;
+}
+
+// Override flock to use spatial grid
+Boid.prototype.flock = function(allBoids) {
+  const neighbors = getNeighbors(this);
+
+  let sepX = 0, sepY = 0, sepCount = 0;
+  let aliX = 0, aliY = 0, aliCount = 0;
+  let cohX = 0, cohY = 0, cohCount = 0;
+
+  for (let i = 0; i < neighbors.length; i++) {
+    const other = neighbors[i];
+    if (other === this) continue;
+
+    const dx = other.x - this.x;
+    const dy = other.y - this.y;
+    const distSq = dx * dx + dy * dy;
+
+    if (distSq < SEPARATION_DIST * SEPARATION_DIST && distSq > 0) {
+      const dist = Math.sqrt(distSq);
+      sepX -= (dx / dist) / dist;
+      sepY -= (dy / dist) / dist;
+      sepCount++;
+    }
+
+    if (distSq < PERCEPTION * PERCEPTION) {
+      aliX += other.vx;
+      aliY += other.vy;
+      aliCount++;
+      cohX += other.x;
+      cohY += other.y;
+      cohCount++;
+    }
+  }
+
+  this.localDensity = cohCount;
+
+  if (sepCount > 0) {
+    const mag = Math.sqrt(sepX * sepX + sepY * sepY) || 1;
+    this.ax += (sepX / mag) * MAX_FORCE * 1.8;
+    this.ay += (sepY / mag) * MAX_FORCE * 1.8;
+  }
+
+  if (aliCount > 0) {
+    aliX /= aliCount;
+    aliY /= aliCount;
+    const mag = Math.sqrt(aliX * aliX + aliY * aliY) || 1;
+    const desVx = (aliX / mag) * MAX_SPEED;
+    const desVy = (aliY / mag) * MAX_SPEED;
+    this.ax += (desVx - this.vx) * 0.05;
+    this.ay += (desVy - this.vy) * 0.05;
+  }
+
+  if (cohCount > 0) {
+    cohX = cohX / cohCount - this.x;
+    cohY = cohY / cohCount - this.y;
+    const mag = Math.sqrt(cohX * cohX + cohY * cohY) || 1;
+    this.ax += (cohX / mag) * MAX_FORCE * 0.8;
+    this.ay += (cohY / mag) * MAX_FORCE * 0.8;
+  }
+};
+
+// --- Initialize boids ---
+const boids = [];
+
+function initBoids() {
+  const cx = W / 2;
+  const cy = H * 0.4;
+  for (let i = 0; i < BOID_COUNT; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const radius = Math.random() * 200;
+    const x = cx + Math.cos(angle) * radius;
+    const y = cy + Math.sin(angle) * radius;
+    const hueOffset = (i / BOID_COUNT) * 120;
+    boids.push(new Boid(x, y, hueOffset));
+  }
+}
+
+// --- Main Loop ---
+function animate() {
+  time += 0.016;
+  globalHue = (globalHue + 0.05) % 360;
+
+  trailCtx.fillStyle = `rgba(10, 10, 15, ${TRAIL_FADE})`;
+  trailCtx.fillRect(0, 0, W, H);
+
+  ctx.clearRect(0, 0, W, H);
+
+  buildGrid();
+
+  for (const boid of boids) {
+    boid.update();
+  }
+
+  for (const boid of boids) {
+    boid.drawTrail();
+    boid.draw();
+  }
+
+  requestAnimationFrame(animate);
+}
+
+resize();
+initBoids();
+animate();
+</script>
+</body>
+</html>
