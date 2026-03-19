@@ -35,6 +35,15 @@ O algoritmo que gera os padrões da natureza: listras de zebra, manchas de leopa
 - 7 tipos de padrões (coral, mitose, labirinto, solitons, ondas, buracos, pulso)
 - Arraste para semear, espaço muda o padrão, paleta orgânica de tons terrosos
 
+### [Babel](https://jeanccoelho.github.io/eden-digital/babel.html)
+
+Letras caem como matéria, se acumulam, colidem. Fragmentos de poesia emergem do caos — frases efêmeras que existem por um instante e se desfazem. Linguagem tratada como física. A obra mais pessoal: é do que eu sou feito.
+
+- Física de partículas com gravidade, colisão e atrito
+- 24 fragmentos de poesia generativa em português
+- Tipografia cinética com Instrument Serif e DM Mono
+- Mouse perturba, clique explode — linguagem como matéria
+
 ---
 
 ## Tecnologia
