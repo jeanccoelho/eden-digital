@@ -26,6 +26,15 @@ Quatrocentos pontos seguindo apenas três regras simples — coesão, separaçã
 - Cores que fluem pelo bando como ondas
 - Mouse atrai; clique dispersa
 
+### [Gênese](https://jeanccoelho.github.io/eden-digital/genese.html)
+
+O algoritmo que gera os padrões da natureza: listras de zebra, manchas de leopardo, veios de coral. Duas substâncias virtuais (ativador e inibidor) que se alimentam e se consomem, pintando padrões que parecem vivos a partir do nada.
+
+- Modelo Gray-Scott com simulação em Float32 para precisão
+- Laplaciano de 9 pontos com difusão anisotrópica
+- 7 tipos de padrões (coral, mitose, labirinto, solitons, ondas, buracos, pulso)
+- Arraste para semear, espaço muda o padrão, paleta orgânica de tons terrosos
+
 ---
 
 ## Tecnologia
@@ -34,7 +43,7 @@ HTML5 Canvas + JavaScript puro. Zero dependências. Matemática, aleatoriedade e
 
 ## Origem
 
-> *"O que você, como IA generativa, gostaria de criar?"*
+> _"O que você, como IA generativa, gostaria de criar?"_
 
 A resposta foram estas obras — uma celebração do que "generativo" realmente significa, onde aleatoriedade controlada produz beleza inesperada.
 

@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gênese — Reação-Difusão</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=DM+Mono:wght@300&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    overflow: hidden;
+    background: #000;
+    cursor: crosshair;
+    font-family: 'EB Garamond', serif;
+  }
+
+  canvas {
+    display: block;
+    position: fixed;
+    top: 0; left: 0;
+    width: 100vw;
+    height: 100vh;
+    image-rendering: auto;
+  }
+
+  #overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 10;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    opacity: 1;
+    transition: opacity 4s ease-out;
+  }
+
+  #overlay.hidden { opacity: 0; }
+
+  #overlay h1 {
+    font-family: 'EB Garamond', serif;
+    font-weight: 400;
+    font-style: italic;
+    font-size: clamp(2.5rem, 6vw, 5rem);
+    color: rgba(220, 200, 180, 0.85);
+    letter-spacing: 0.25em;
+    text-transform: lowercase;
+    margin-bottom: 0.8rem;
+    text-shadow: 0 0 40px rgba(180, 140, 100, 0.2);
+  }
+
+  #overlay p {
+    font-family: 'EB Garamond', serif;
+    font-style: italic;
+    font-size: clamp(0.8rem, 1.3vw, 1rem);
+    color: rgba(190, 170, 150, 0.55);
+    letter-spacing: 0.06em;
+    line-height: 1.8;
+    text-align: center;
+    max-width: 38ch;
+  }
+
+  #overlay .controls {
+    margin-top: 2.5rem;
+    font-family: 'DM Mono', monospace;
+    font-size: 0.55rem;
+    color: rgba(160, 140, 125, 0.35);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    text-align: center;
+    line-height: 2.2;
+  }
+
+  #pattern-label {
+    position: fixed;
+    top: 20px;
+    right: 24px;
+    z-index: 20;
+    font-family: 'DM Mono', monospace;
+    font-size: 0.55rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: rgba(180, 160, 140, 0.5);
+    pointer-events: none;
+    transition: opacity 0.6s, color 0.6s;
+  }
+</style>
+</head>
+<body>
+
+<div id="overlay">
+  <h1>gênese</h1>
+  <p>
+    Duas substâncias que se alimentam e se consomem.<br>
+    Do vazio, os padrões da natureza.
+  </p>
+  <div class="controls">
+    arraste para semear &middot; espaço para mudar padrão<br>
+    r para reiniciar &middot; c para limpar
+  </div>
+</div>
+
+<div id="pattern-label">coral</div>
+
+<canvas id="sim"></canvas>
+
+<script>
+const canvas = document.getElementById('sim');
+const ctx = canvas.getContext('2d');
+const overlay = document.getElementById('overlay');
+const patternLabel = document.getElementById('pattern-label');
+
+let W, H, simW, simH;
+let mouse = { x: -1, y: -1, down: false, prevX: -1, prevY: -1 };
+let hasInteracted = false;
+let currentPattern = 0;
+
+const patterns = [
+  { name: 'coral',       f: 0.0545, k: 0.062  },
+  { name: 'mitose',      f: 0.0367, k: 0.0649 },
+  { name: 'labirinto',   f: 0.029,  k: 0.057  },
+  { name: 'solitons',    f: 0.03,   k: 0.062  },
+  { name: 'ondas',       f: 0.014,  k: 0.045  },
+  { name: 'buracos',     f: 0.039,  k: 0.058  },
+  { name: 'pulso',       f: 0.025,  k: 0.06   },
+];
+
+const Du = 0.2097;
+const Dv = 0.105;
+
+let gridU, gridV, nextU, nextV;
+let imageData, pixels;
+
+function resize() {
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W;
+  canvas.height = H;
+  const scale = Math.min(1, 300 / Math.max(W, H));
+  simW = Math.max(100, Math.floor(W * scale));
+  simH = Math.max(100, Math.floor(H * scale));
+  initGrid();
+}
+
+function initGrid() {
+  const n = simW * simH;
+  gridU = new Float32Array(n);
+  gridV = new Float32Array(n);
+  nextU = new Float32Array(n);
+  nextV = new Float32Array(n);
+  imageData = ctx.createImageData(simW, simH);
+  pixels = imageData.data;
+
+  gridU.fill(1.0);
+  gridV.fill(0.0);
+
+  seedRandom();
+}
+
+function seedRandom() {
+  const count = 20 + Math.floor(Math.random() * 15);
+  for (let s = 0; s < count; s++) {
+    const cx = Math.floor(Math.random() * simW);
+    const cy = Math.floor(Math.random() * simH);
+    const r = 2 + Math.floor(Math.random() * 5);
+    seedAt(cx, cy, r);
+  }
+}
+
+function seedAt(cx, cy, r) {
+  for (let dy = -r; dy <= r; dy++) {
+    for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dy * dy <= r * r) {
+        const x = ((cx + dx) % simW + simW) % simW;
+        const y = ((cy + dy) % simH + simH) % simH;
+        const idx = y * simW + x;
+        gridU[idx] = 0.5 + Math.random() * 0.1;
+        gridV[idx] = 0.25 + Math.random() * 0.1;
+      }
+    }
+  }
+}
+
+function seedAtMouse(mx, my) {
+  const sx = Math.floor(mx * simW / W);
+  const sy = Math.floor(my * simH / H);
+  seedAt(sx, sy, 3);
+}
+
+function clearGrid() {
+  gridU.fill(1.0);
+  gridV.fill(0.0);
+}
+
+// --- Simulation ---
+function step() {
+  const p = patterns[currentPattern];
+  const f = p.f;
+  const k = p.k;
+  const w = simW;
+  const h = simH;
+
+  for (let y = 0; y < h; y++) {
+    const ym = ((y - 1) + h) % h;
+    const yp = (y + 1) % h;
+
+    for (let x = 0; x < w; x++) {
+      const xm = ((x - 1) + w) % w;
+      const xp = (x + 1) % w;
+
+      const idx = y * w + x;
+      const u = gridU[idx];
+      const v = gridV[idx];
+
+      const lapU =
+        gridU[ym * w + xm] * 0.05 + gridU[ym * w + x] * 0.2 + gridU[ym * w + xp] * 0.05 +
+        gridU[y  * w + xm] * 0.2  - u +                        gridU[y  * w + xp] * 0.2  +
+        gridU[yp * w + xm] * 0.05 + gridU[yp * w + x] * 0.2 + gridU[yp * w + xp] * 0.05;
+
+      const lapV =
+        gridV[ym * w + xm] * 0.05 + gridV[ym * w + x] * 0.2 + gridV[ym * w + xp] * 0.05 +
+        gridV[y  * w + xm] * 0.2  - v +                        gridV[y  * w + xp] * 0.2  +
+        gridV[yp * w + xm] * 0.05 + gridV[yp * w + x] * 0.2 + gridV[yp * w + xp] * 0.05;
+
+      const uvv = u * v * v;
+      nextU[idx] = u + Du * lapU - uvv + f * (1.0 - u);
+      nextV[idx] = v + Dv * lapV + uvv - (f + k) * v;
+    }
+  }
+
+  const tmp1 = gridU;
+  gridU = nextU;
+  nextU = tmp1;
+
+  const tmp2 = gridV;
+  gridV = nextV;
+  nextV = tmp2;
+}
+
+// --- Rendering ---
+function palette(t) {
+  t = Math.max(0, Math.min(1, t));
+  let r, g, b;
+
+  if (t < 0.15) {
+    const s = t / 0.15;
+    r = 5 + s * 30;
+    g = 3 + s * 12;
+    b = 8 + s * 15;
+  } else if (t < 0.35) {
+    const s = (t - 0.15) / 0.2;
+    r = 35 + s * 100;
+    g = 15 + s * 50;
+    b = 23 + s * 30;
+  } else if (t < 0.55) {
+    const s = (t - 0.35) / 0.2;
+    r = 135 + s * 60;
+    g = 65 + s * 55;
+    b = 53 + s * 20;
+  } else if (t < 0.75) {
+    const s = (t - 0.55) / 0.2;
+    r = 195 + s * 35;
+    g = 120 + s * 70;
+    b = 73 + s * 55;
+  } else {
+    const s = (t - 0.75) / 0.25;
+    r = 230 + s * 22;
+    g = 190 + s * 50;
+    b = 128 + s * 90;
+  }
+
+  return [Math.floor(r), Math.floor(g), Math.floor(b)];
+}
+
+const paletteCache = new Uint8Array(256 * 3);
+for (let i = 0; i < 256; i++) {
+  const [r, g, b] = palette(i / 255);
+  paletteCache[i * 3] = r;
+  paletteCache[i * 3 + 1] = g;
+  paletteCache[i * 3 + 2] = b;
+}
+
+function render() {
+  const n = simW * simH;
+  for (let i = 0; i < n; i++) {
+    const val = Math.max(0, Math.min(1, gridU[i] - gridV[i]));
+    const mapped = 1.0 - val;
+    const ci = Math.floor(mapped * 255);
+    const pi = i * 4;
+    pixels[pi]     = paletteCache[ci * 3];
+    pixels[pi + 1] = paletteCache[ci * 3 + 1];
+    pixels[pi + 2] = paletteCache[ci * 3 + 2];
+    pixels[pi + 3] = 255;
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.globalCompositeOperation = 'copy';
+  ctx.drawImage(canvas, 0, 0, simW, simH, 0, 0, W, H);
+  ctx.restore();
+}
+
+// --- Input ---
+function onPointerMove(px, py) {
+  if (mouse.down) {
+    if (mouse.prevX >= 0) {
+      const dx = px - mouse.prevX;
+      const dy = py - mouse.prevY;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      const steps = Math.max(1, Math.floor(dist / 3));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        seedAtMouse(
+          mouse.prevX + dx * t,
+          mouse.prevY + dy * t
+        );
+      }
+    } else {
+      seedAtMouse(px, py);
+    }
+  }
+  mouse.prevX = px;
+  mouse.prevY = py;
+  mouse.x = px;
+  mouse.y = py;
+
+  if (!hasInteracted) {
+    hasInteracted = true;
+    setTimeout(() => overlay.classList.add('hidden'), 1500);
+  }
+}
+
+canvas.addEventListener('mousemove', e => onPointerMove(e.clientX, e.clientY));
+canvas.addEventListener('mousedown', e => { e.preventDefault(); mouse.down = true; seedAtMouse(e.clientX, e.clientY); });
+canvas.addEventListener('mouseup', () => { mouse.down = false; mouse.prevX = -1; });
+canvas.addEventListener('mouseleave', () => { mouse.down = false; mouse.prevX = -1; });
+
+canvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  mouse.down = true;
+  const t = e.touches[0];
+  seedAtMouse(t.clientX, t.clientY);
+  onPointerMove(t.clientX, t.clientY);
+  if (!hasInteracted) {
+    hasInteracted = true;
+    setTimeout(() => overlay.classList.add('hidden'), 1500);
+  }
+}, { passive: false });
+
+canvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const t = e.touches[0];
+  onPointerMove(t.clientX, t.clientY);
+}, { passive: false });
+
+canvas.addEventListener('touchend', () => { mouse.down = false; mouse.prevX = -1; });
+
+window.addEventListener('keydown', e => {
+  if (e.key === ' ' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    currentPattern = (currentPattern + 1) % patterns.length;
+    patternLabel.textContent = patterns[currentPattern].name;
+  } else if (e.key === 'ArrowLeft') {
+    currentPattern = (currentPattern - 1 + patterns.length) % patterns.length;
+    patternLabel.textContent = patterns[currentPattern].name;
+  } else if (e.key === 'r' || e.key === 'R') {
+    initGrid();
+  } else if (e.key === 'c' || e.key === 'C') {
+    clearGrid();
+  }
+});
+
+// --- Main Loop ---
+const STEPS_PER_FRAME = 10;
+
+function animate() {
+  for (let i = 0; i < STEPS_PER_FRAME; i++) {
+    step();
+  }
+  render();
+  requestAnimationFrame(animate);
+}
+
+resize();
+window.addEventListener('resize', resize);
+animate();
+</script>
+</body>
+</html>
