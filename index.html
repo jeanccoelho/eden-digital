@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Éden Digital — Um Jardim Generativo</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;1,300&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    overflow: hidden;
+    background: #000;
+    cursor: none;
+    font-family: 'Cormorant Garamond', serif;
+  }
+
+  canvas {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+  }
+
+  #title-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+    pointer-events: none;
+    opacity: 1;
+    transition: opacity 3s ease-out;
+  }
+
+  #title-overlay.fade-out {
+    opacity: 0;
+  }
+
+  #title-overlay h1 {
+    font-family: 'Cormorant Garamond', serif;
+    font-weight: 300;
+    font-style: italic;
+    font-size: clamp(2rem, 5vw, 4.5rem);
+    color: rgba(220, 210, 190, 0.9);
+    letter-spacing: 0.3em;
+    text-transform: lowercase;
+    margin-bottom: 1rem;
+  }
+
+  #title-overlay p {
+    font-family: 'Cormorant Garamond', serif;
+    font-weight: 300;
+    font-size: clamp(0.8rem, 1.5vw, 1.1rem);
+    color: rgba(180, 170, 155, 0.7);
+    letter-spacing: 0.15em;
+  }
+
+  #cursor-glow {
+    position: fixed;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 100;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle, rgba(255,240,200,0.8) 0%, rgba(255,200,100,0.3) 40%, transparent 70%);
+    mix-blend-mode: screen;
+    transition: width 0.3s, height 0.3s;
+  }
+</style>
+</head>
+<body>
+
+<div id="title-overlay">
+  <h1>éden digital</h1>
+  <p>mova a luz — e o jardim responderá</p>
+</div>
+
+<div id="cursor-glow"></div>
+<canvas id="garden"></canvas>
+
+<script>
+const canvas = document.getElementById('garden');
+const ctx = canvas.getContext('2d');
+const cursorGlow = document.getElementById('cursor-glow');
+const titleOverlay = document.getElementById('title-overlay');
+
+let W, H;
+let mouse = { x: -1000, y: -1000, active: false };
+let time = 0;
+let globalHueShift = 0;
+let hasInteracted = false;
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+window.addEventListener('mousemove', e => {
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+  mouse.active = true;
+  cursorGlow.style.left = e.clientX + 'px';
+  cursorGlow.style.top = e.clientY + 'px';
+  cursorGlow.style.width = '40px';
+  cursorGlow.style.height = '40px';
+
+  if (!hasInteracted) {
+    hasInteracted = true;
+    setTimeout(() => titleOverlay.classList.add('fade-out'), 1500);
+  }
+});
+
+window.addEventListener('mouseleave', () => {
+  mouse.active = false;
+  cursorGlow.style.width = '0px';
+  cursorGlow.style.height = '0px';
+});
+
+window.addEventListener('click', () => {
+  for (let i = 0; i < 3; i++) {
+    spawnPlant(mouse.x + (Math.random() - 0.5) * 80, H);
+  }
+  burstParticles(mouse.x, mouse.y, 15);
+});
+
+// --- Noise (simplified Perlin-like) ---
+class SimplexNoise {
+  constructor(seed = Math.random()) {
+    this.grad3 = [[1,1,0],[-1,1,0],[1,-1,0],[-1,-1,0],[1,0,1],[-1,0,1],[1,0,-1],[-1,0,-1],[0,1,1],[0,-1,1],[0,1,-1],[0,-1,-1]];
+    this.p = [];
+    for (let i = 0; i < 256; i++) this.p[i] = Math.floor(seed * 256 + i * 7) % 256;
+    this.perm = new Array(512);
+    for (let i = 0; i < 512; i++) this.perm[i] = this.p[i & 255];
+  }
+
+  noise2D(xin, yin) {
+    const F2 = 0.5 * (Math.sqrt(3) - 1);
+    const G2 = (3 - Math.sqrt(3)) / 6;
+    let s = (xin + yin) * F2;
+    let i = Math.floor(xin + s);
+    let j = Math.floor(yin + s);
+    let t = (i + j) * G2;
+    let X0 = i - t, Y0 = j - t;
+    let x0 = xin - X0, y0 = yin - Y0;
+    let i1, j1;
+    if (x0 > y0) { i1 = 1; j1 = 0; } else { i1 = 0; j1 = 1; }
+    let x1 = x0 - i1 + G2, y1 = y0 - j1 + G2;
+    let x2 = x0 - 1 + 2 * G2, y2 = y0 - 1 + 2 * G2;
+    let ii = i & 255, jj = j & 255;
+    let gi0 = this.perm[ii + this.perm[jj]] % 12;
+    let gi1 = this.perm[ii + i1 + this.perm[jj + j1]] % 12;
+    let gi2 = this.perm[ii + 1 + this.perm[jj + 1]] % 12;
+    let n0 = 0, n1 = 0, n2 = 0;
+    let t0 = 0.5 - x0 * x0 - y0 * y0;
+    if (t0 >= 0) { t0 *= t0; n0 = t0 * t0 * (this.grad3[gi0][0] * x0 + this.grad3[gi0][1] * y0); }
+    let t1 = 0.5 - x1 * x1 - y1 * y1;
+    if (t1 >= 0) { t1 *= t1; n1 = t1 * t1 * (this.grad3[gi1][0] * x1 + this.grad3[gi1][1] * y1); }
+    let t2 = 0.5 - x2 * x2 - y2 * y2;
+    if (t2 >= 0) { t2 *= t2; n2 = t2 * t2 * (this.grad3[gi2][0] * x2 + this.grad3[gi2][1] * y2); }
+    return 70 * (n0 + n1 + n2);
+  }
+}
+
+const noise = new SimplexNoise();
+
+// --- Color Palettes ---
+const palettes = [
+  { name: 'twilight',   stems: [140, 160], flowers: [280, 330, 40], accent: [50, 60] },
+  { name: 'dawn',       stems: [100, 140], flowers: [340, 30, 50],  accent: [40, 55] },
+  { name: 'midnight',   stems: [180, 220], flowers: [260, 300, 200], accent: [170, 190] },
+  { name: 'aurora',     stems: [120, 170], flowers: [80, 160, 300], accent: [60, 90] },
+];
+
+let currentPalette = palettes[Math.floor(Math.random() * palettes.length)];
+
+function getColor(hue, sat, light, alpha = 1) {
+  return `hsla(${(hue + globalHueShift) % 360}, ${sat}%, ${light}%, ${alpha})`;
+}
+
+// --- Plant System ---
+const plants = [];
+const MAX_PLANTS = 40;
+
+class Branch {
+  constructor(x, y, angle, length, depth, maxDepth, plant) {
+    this.startX = x;
+    this.startY = y;
+    this.angle = angle;
+    this.length = length;
+    this.depth = depth;
+    this.maxDepth = maxDepth;
+    this.plant = plant;
+    this.grown = 0;
+    this.growSpeed = 0.008 + Math.random() * 0.012;
+    this.children = [];
+    this.hasFlower = depth >= maxDepth - 1;
+    this.flowerBloom = 0;
+    this.flowerType = Math.floor(Math.random() * 5);
+    this.sway = Math.random() * Math.PI * 2;
+    this.swayAmount = (depth + 1) * 0.3;
+    this.thickness = Math.max(1, (maxDepth - depth) * 1.8);
+    this.spawned = false;
+  }
+
+  get endX() {
+    const sway = Math.sin(time * 0.5 + this.sway) * this.swayAmount;
+    const mouseInfluence = this.getMouseInfluence();
+    return this.startX + Math.cos(this.angle + sway * 0.02 + mouseInfluence) * this.length * this.grown;
+  }
+
+  get endY() {
+    const sway = Math.sin(time * 0.5 + this.sway) * this.swayAmount;
+    const mouseInfluence = this.getMouseInfluence();
+    return this.startY + Math.sin(this.angle + sway * 0.02 + mouseInfluence) * this.length * this.grown;
+  }
+
+  getMouseInfluence() {
+    if (!mouse.active) return 0;
+    const dx = mouse.x - this.startX;
+    const dy = mouse.y - this.startY;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist > 300) return 0;
+    const angleToMouse = Math.atan2(dy, dx);
+    const diff = angleToMouse - this.angle;
+    const influence = (1 - dist / 300) * 0.15;
+    return Math.sin(diff) * influence;
+  }
+
+  update() {
+    if (this.grown < 1) {
+      this.grown = Math.min(1, this.grown + this.growSpeed);
+    }
+
+    if (this.grown > 0.8 && !this.spawned && this.depth < this.maxDepth) {
+      this.spawned = true;
+      const branches = this.depth < 2 ? 2 + Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * 2);
+      const spread = 0.4 + Math.random() * 0.4;
+
+      for (let i = 0; i < branches; i++) {
+        const t = branches === 1 ? 0 : (i / (branches - 1)) * 2 - 1;
+        const newAngle = this.angle + t * spread + (Math.random() - 0.5) * 0.3;
+        const newLength = this.length * (0.6 + Math.random() * 0.2);
+        this.children.push(new Branch(
+          this.endX, this.endY, newAngle, newLength,
+          this.depth + 1, this.maxDepth, this.plant
+        ));
+      }
+    }
+
+    if (this.hasFlower && this.grown > 0.9) {
+      this.flowerBloom = Math.min(1, this.flowerBloom + 0.005);
+    }
+
+    this.children.forEach(c => c.update());
+  }
+
+  draw() {
+    if (this.grown <= 0) return;
+
+    const sway = Math.sin(time * 0.5 + this.sway) * this.swayAmount;
+    const cpx = (this.startX + this.endX) / 2 + Math.sin(sway) * 10;
+    const cpy = (this.startY + this.endY) / 2 + Math.cos(sway) * 5;
+
+    const stemHue = currentPalette.stems[0] + Math.random() * (currentPalette.stems[1] - currentPalette.stems[0]);
+    const alpha = 0.5 + this.grown * 0.5;
+
+    ctx.beginPath();
+    ctx.moveTo(this.startX, this.startY);
+    ctx.quadraticCurveTo(cpx, cpy, this.endX, this.endY);
+    ctx.strokeStyle = getColor(stemHue, 50, 35 + this.depth * 6, alpha);
+    ctx.lineWidth = this.thickness * this.grown;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+
+    if (this.hasFlower && this.flowerBloom > 0) {
+      this.drawFlower(this.endX, this.endY);
+    }
+
+    this.children.forEach(c => c.draw());
+  }
+
+  drawFlower(x, y) {
+    const bloom = this.flowerBloom;
+    const size = (8 + this.plant.flowerSize * 15) * bloom;
+    const hueIdx = this.flowerType % currentPalette.flowers.length;
+    const baseHue = currentPalette.flowers[hueIdx];
+    const pulse = Math.sin(time * 1.5 + this.sway) * 0.1 + 1;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.sin(time * 0.3 + this.sway) * 0.1);
+
+    switch (this.flowerType) {
+      case 0: this.drawRoseFlower(size * pulse, baseHue, bloom); break;
+      case 1: this.drawStarFlower(size * pulse, baseHue, bloom); break;
+      case 2: this.drawSpiralFlower(size * pulse, baseHue, bloom); break;
+      case 3: this.drawOrchidFlower(size * pulse, baseHue, bloom); break;
+      case 4: this.drawDandelionFlower(size * pulse, baseHue, bloom); break;
+    }
+
+    // Glow
+    const glowSize = Math.max(0.1, size * 2.5);
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, glowSize);
+    glow.addColorStop(0, getColor(baseHue, 80, 70, 0.15 * bloom));
+    glow.addColorStop(1, getColor(baseHue, 80, 70, 0));
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(0.1, glowSize), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    if (bloom > 0.5 && Math.random() < 0.003) {
+      spawnParticle(x, y, baseHue);
+    }
+  }
+
+  drawRoseFlower(size, hue, bloom) {
+    const petals = 5 + Math.floor(this.sway * 3) % 4;
+    for (let layer = 2; layer >= 0; layer--) {
+      const layerSize = size * (1 - layer * 0.25);
+      const layerHue = hue + layer * 15;
+      for (let i = 0; i < petals; i++) {
+        const angle = (i / petals) * Math.PI * 2 + layer * 0.3 + time * 0.1;
+        ctx.beginPath();
+        ctx.ellipse(
+          Math.cos(angle) * layerSize * 0.3,
+          Math.sin(angle) * layerSize * 0.3,
+          Math.max(0.1, layerSize * 0.6), Math.max(0.1, layerSize * 0.35),
+          angle, 0, Math.PI * 2
+        );
+        ctx.fillStyle = getColor(layerHue, 65 + layer * 10, 55 + layer * 10, 0.8 * bloom);
+        ctx.fill();
+      }
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(0.1, size * 0.15), 0, Math.PI * 2);
+    ctx.fillStyle = getColor(hue + 40, 90, 80, bloom);
+    ctx.fill();
+  }
+
+  drawStarFlower(size, hue, bloom) {
+    const points = 6 + Math.floor(this.sway * 2) % 3;
+    for (let i = 0; i < points; i++) {
+      const angle = (i / points) * Math.PI * 2 + time * 0.2;
+      const x1 = Math.cos(angle) * size;
+      const y1 = Math.sin(angle) * size;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(
+        Math.cos(angle - 0.15) * size * 0.3,
+        Math.sin(angle - 0.15) * size * 0.3
+      );
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(
+        Math.cos(angle + 0.15) * size * 0.3,
+        Math.sin(angle + 0.15) * size * 0.3
+      );
+      ctx.closePath();
+      ctx.fillStyle = getColor(hue + i * 8, 75, 60, 0.7 * bloom);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(0.1, size * 0.2), 0, Math.PI * 2);
+    ctx.fillStyle = getColor(hue - 30, 80, 85, bloom);
+    ctx.fill();
+  }
+
+  drawSpiralFlower(size, hue, bloom) {
+    for (let i = 0; i < 60; i++) {
+      const t = i / 60;
+      const angle = t * Math.PI * 6 + time * 0.3;
+      const r = t * size;
+      const dotSize = (1 - t) * size * 0.12 + 1;
+      const x = Math.cos(angle) * r;
+      const y = Math.sin(angle) * r;
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.1, dotSize), 0, Math.PI * 2);
+      ctx.fillStyle = getColor(hue + t * 60, 70, 40 + t * 40, (1 - t * 0.5) * bloom);
+      ctx.fill();
+    }
+  }
+
+  drawOrchidFlower(size, hue, bloom) {
+    const petalShapes = [
+      { angle: -Math.PI/2, w: 0.7, h: 1.2, rot: 0 },
+      { angle: -Math.PI/2 - 0.8, w: 0.5, h: 0.9, rot: -0.3 },
+      { angle: -Math.PI/2 + 0.8, w: 0.5, h: 0.9, rot: 0.3 },
+      { angle: Math.PI/2 - 0.5, w: 0.4, h: 0.7, rot: -0.2 },
+      { angle: Math.PI/2 + 0.5, w: 0.4, h: 0.7, rot: 0.2 },
+    ];
+    petalShapes.forEach((p, idx) => {
+      ctx.save();
+      ctx.rotate(p.rot + Math.sin(time * 0.4 + idx) * 0.05);
+      ctx.beginPath();
+      ctx.ellipse(
+        Math.cos(p.angle) * size * 0.35,
+        Math.sin(p.angle) * size * 0.35,
+        Math.max(0.1, size * p.w * 0.5), Math.max(0.1, size * p.h * 0.5),
+        p.angle + p.rot, 0, Math.PI * 2
+      );
+      const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, size);
+      grad.addColorStop(0, getColor(hue + 30, 90, 75, 0.8 * bloom));
+      grad.addColorStop(1, getColor(hue, 70, 45, 0.6 * bloom));
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.restore();
+    });
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(0.1, size * 0.1), 0, Math.PI * 2);
+    ctx.fillStyle = getColor(hue + 60, 100, 90, bloom);
+    ctx.fill();
+  }
+
+  drawDandelionFlower(size, hue, bloom) {
+    const seeds = 20 + Math.floor(this.sway * 10);
+    for (let i = 0; i < seeds; i++) {
+      const angle = (i / seeds) * Math.PI * 2 + Math.sin(time + i) * 0.05;
+      const len = size * (0.5 + Math.random() * 0.5);
+      const ex = Math.cos(angle) * len;
+      const ey = Math.sin(angle) * len;
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = getColor(hue, 20, 60, 0.3 * bloom);
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2, 0, Math.PI * 2);
+      ctx.fillStyle = getColor(hue, 10, 90, 0.9 * bloom);
+      ctx.fill();
+    }
+  }
+}
+
+class Plant {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.flowerSize = 0.3 + Math.random() * 0.7;
+    const depth = 3 + Math.floor(Math.random() * 3);
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * 0.4;
+    const length = 40 + Math.random() * 60;
+    this.trunk = new Branch(x, y, angle, length, 0, depth, this);
+    this.age = 0;
+  }
+
+  update() {
+    this.age++;
+    this.trunk.update();
+  }
+
+  draw() {
+    this.trunk.draw();
+  }
+}
+
+function spawnPlant(x, y) {
+  if (plants.length >= MAX_PLANTS) {
+    plants.shift();
+  }
+  plants.push(new Plant(x, y));
+}
+
+// --- Particle System ---
+const particles = [];
+const MAX_PARTICLES = 300;
+
+class Particle {
+  constructor(x, y, hue, type = 'firefly') {
+    this.x = x;
+    this.y = y;
+    this.hue = hue || 50;
+    this.type = type;
+    this.vx = (Math.random() - 0.5) * 1.5;
+    this.vy = -Math.random() * 1.5 - 0.3;
+    this.life = 1;
+    this.decay = 0.002 + Math.random() * 0.004;
+    this.size = 1 + Math.random() * 3;
+    this.phase = Math.random() * Math.PI * 2;
+    this.wobbleSpeed = 0.02 + Math.random() * 0.03;
+    this.wobbleAmount = 0.5 + Math.random() * 1.5;
+  }
+
+  update() {
+    this.phase += this.wobbleSpeed;
+    this.x += this.vx + Math.sin(this.phase) * this.wobbleAmount;
+    this.y += this.vy + Math.cos(this.phase * 0.7) * 0.2;
+    this.vy -= 0.005;
+    this.life -= this.decay;
+
+    if (mouse.active) {
+      const dx = mouse.x - this.x;
+      const dy = mouse.y - this.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < 200 && dist > 10) {
+        this.vx += (dx / dist) * 0.05;
+        this.vy += (dy / dist) * 0.05;
+      }
+    }
+
+    this.vx *= 0.99;
+    this.vy *= 0.99;
+  }
+
+  draw() {
+    const flicker = 0.5 + Math.sin(time * 5 + this.phase) * 0.5;
+    const alpha = this.life * flicker;
+    const s = this.size * (0.5 + this.life * 0.5);
+
+    const glowR = Math.max(0.1, s * 4);
+    const glow = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, glowR);
+    glow.addColorStop(0, getColor(this.hue, 80, 70, alpha * 0.8));
+    glow.addColorStop(0.5, getColor(this.hue, 60, 50, alpha * 0.3));
+    glow.addColorStop(1, getColor(this.hue, 60, 50, 0));
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    const coreR = Math.max(0.1, s * 0.5);
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, coreR, 0, Math.PI * 2);
+    ctx.fillStyle = getColor(this.hue, 30, 90, alpha);
+    ctx.fill();
+  }
+}
+
+function spawnParticle(x, y, hue) {
+  if (particles.length < MAX_PARTICLES) {
+    particles.push(new Particle(x, y, hue));
+  }
+}
+
+function burstParticles(x, y, count) {
+  const hue = currentPalette.accent[0] + Math.random() * (currentPalette.accent[1] - currentPalette.accent[0]);
+  for (let i = 0; i < count; i++) {
+    const p = new Particle(x, y, hue + Math.random() * 30);
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1 + Math.random() * 3;
+    p.vx = Math.cos(angle) * speed;
+    p.vy = Math.sin(angle) * speed;
+    p.size = 2 + Math.random() * 3;
+    if (particles.length < MAX_PARTICLES) particles.push(p);
+  }
+}
+
+// --- Background Stars ---
+const stars = [];
+for (let i = 0; i < 150; i++) {
+  stars.push({
+    x: Math.random() * 2000,
+    y: Math.random() * 1200,
+    size: Math.random() * 1.5,
+    phase: Math.random() * Math.PI * 2,
+    speed: 0.5 + Math.random() * 2
+  });
+}
+
+function drawBackground() {
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+  const t = (Math.sin(time * 0.02) + 1) / 2;
+
+  const topH = 230 + t * 30;
+  const botH = 260 + t * 20;
+
+  skyGrad.addColorStop(0, `hsl(${topH}, 30%, ${3 + t * 5}%)`);
+  skyGrad.addColorStop(0.5, `hsl(${(topH + botH) / 2}, 25%, ${5 + t * 4}%)`);
+  skyGrad.addColorStop(1, `hsl(${botH}, 20%, ${8 + t * 3}%)`);
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  stars.forEach(star => {
+    const twinkle = Math.max(0.05, 0.5 + Math.sin(time * star.speed + star.phase) * 0.5);
+    const r = Math.max(0.1, star.size * twinkle);
+    ctx.beginPath();
+    ctx.arc(star.x % W, star.y % H, r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(220, 215, 200, ${0.4 * twinkle})`;
+    ctx.fill();
+  });
+}
+
+function drawGround() {
+  const groundGrad = ctx.createLinearGradient(0, H - 100, 0, H);
+  groundGrad.addColorStop(0, 'transparent');
+  groundGrad.addColorStop(0.3, `hsla(${150 + globalHueShift}, 20%, 6%, 0.5)`);
+  groundGrad.addColorStop(1, `hsla(${140 + globalHueShift}, 25%, 4%, 0.9)`);
+  ctx.fillStyle = groundGrad;
+  ctx.fillRect(0, H - 100, W, 100);
+
+  for (let i = 0; i < W; i += 3) {
+    const height = 5 + noise.noise2D(i * 0.02, time * 0.1) * 15;
+    const sway = Math.sin(time * 0.8 + i * 0.05) * 2;
+    ctx.beginPath();
+    ctx.moveTo(i, H);
+    ctx.quadraticCurveTo(i + sway, H - height * 0.6, i + sway * 1.5, H - height);
+    ctx.strokeStyle = getColor(120 + Math.random() * 40, 30, 15 + Math.random() * 10, 0.3);
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+}
+
+function drawMouseLight() {
+  if (!mouse.active) return;
+
+  const lightRadius = 250 + Math.sin(time * 2) * 30;
+  const glow = ctx.createRadialGradient(mouse.x, mouse.y, 0, mouse.x, mouse.y, lightRadius);
+  glow.addColorStop(0, 'rgba(255, 240, 200, 0.06)');
+  glow.addColorStop(0.3, 'rgba(255, 220, 150, 0.03)');
+  glow.addColorStop(1, 'rgba(255, 200, 100, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(mouse.x, mouse.y, lightRadius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// --- Initial Plants ---
+function seedGarden() {
+  const numPlants = 8 + Math.floor(Math.random() * 8);
+  for (let i = 0; i < numPlants; i++) {
+    const x = Math.random() * W;
+    spawnPlant(x, H);
+  }
+}
+
+// --- Ambient Particle Spawning ---
+function ambientSpawn() {
+  if (Math.random() < 0.02 && particles.length < MAX_PARTICLES) {
+    const x = Math.random() * W;
+    const y = H * 0.3 + Math.random() * H * 0.5;
+    const hue = currentPalette.accent[0] + Math.random() * 30;
+    const p = new Particle(x, y, hue);
+    p.vy = -0.2 - Math.random() * 0.3;
+    p.vx = (Math.random() - 0.5) * 0.5;
+    p.decay = 0.001 + Math.random() * 0.002;
+    particles.push(p);
+  }
+}
+
+// --- Main Loop ---
+function animate() {
+  time += 0.016;
+  globalHueShift = Math.sin(time * 0.01) * 20;
+
+  drawBackground();
+  drawGround();
+  drawMouseLight();
+
+  plants.forEach(p => p.update());
+  plants.forEach(p => p.draw());
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    particles[i].update();
+    particles[i].draw();
+    if (particles[i].life <= 0) {
+      particles.splice(i, 1);
+    }
+  }
+
+  ambientSpawn();
+
+  if (Math.random() < 0.003 && plants.length < MAX_PLANTS) {
+    spawnPlant(Math.random() * W, H);
+  }
+
+  requestAnimationFrame(animate);
+}
+
+seedGarden();
+animate();
+</script>
+</body>
+</html>
