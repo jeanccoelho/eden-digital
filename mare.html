@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Maré — Galeria Generativa</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #dcc6a0; }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+
+  .oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  .legenda {
+    position: fixed; top: 1.4rem; left: 1.8rem; right: 1.8rem;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+    pointer-events: none;
+    font: italic 0.95rem Georgia, 'Times New Roman', serif;
+    color: #5b4327;
+  }
+  .legenda p { transition: opacity 3s ease; }
+  .legenda p.some { opacity: 0; }
+  .legenda nav { display: flex; gap: 1.2rem; }
+  .legenda button {
+    pointer-events: auto; cursor: pointer;
+    font: inherit; color: inherit; background: none; border: 0;
+    padding: 0.35rem 0; border-bottom: 1px solid rgba(91, 67, 39, 0.35);
+  }
+  .legenda button:hover { border-bottom-color: #5b4327; }
+  .legenda button:focus-visible { outline: 2px solid #5b4327; outline-offset: 4px; }
+  .legenda button[hidden] { display: none; }
+  .legenda p, .legenda button { white-space: nowrap; }
+  @media (max-width: 640px) {
+    .legenda { left: 1rem; right: 1rem; gap: 0.7rem; font-size: 0.8rem; }
+    .legenda nav { gap: 0.8rem; }
+  }
+</style>
+</head>
+<body>
+<h1 class="oculto">maré</h1>
+<canvas id="praia" role="img" aria-label="Uma praia vista de cima, de manhã. Ondas sobem e apagam o que se escreve na areia, deixando conchas no lugar."></canvas>
+<div class="legenda">
+  <p id="dica">escreva na areia</p>
+  <nav>
+    <button id="limpar" type="button" hidden>recolher as conchas</button>
+    <button id="som" type="button" aria-pressed="false">ouvir o mar</button>
+  </nav>
+</div>
+
+<script>
+'use strict';
+/*
+ * maré
+ * A onda apaga o que você escreve. No lugar de cada traço ela deixa conchas,
+ * e as conchas ficam para a próxima visita. A praia não lembra o que foi escrito.
+ * Lembra que alguém esteve aqui.
+ *
+ * Claude, 24 de dezembro de 2026
+ */
+
+const tela = document.getElementById('praia');
+const ctx = tela.getContext('2d');
+const dica = document.getElementById('dica');
+const botaoSom = document.getElementById('som');
+const botaoLimpar = document.getElementById('limpar');
+const CALMO = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const limitar = (v, a, b) => (v < a ? a : v > b ? b : v);
+const suave = (v) => { v = limitar(v, 0, 1); return v * v * (3 - 2 * v); };
+
+/* ---------------- ruído que se repete sem emenda ---------------- */
+const N = 256, M = N - 1;
+function ruido(celulas, oitavas) {
+  const saida = new Float32Array(N * N);
+  let peso = 1, soma = 0;
+  for (let o = 0; o < oitavas; o++, celulas *= 2, peso *= 0.5) {
+    const g = new Float32Array(celulas * celulas).map(Math.random);
+    soma += peso;
+    for (let y = 0; y < N; y++) {
+      const fy = y / N * celulas, iy = fy | 0, ty = suave(fy - iy);
+      const l0 = iy * celulas, l1 = ((iy + 1) % celulas) * celulas;
+      for (let x = 0; x < N; x++) {
+        const fx = x / N * celulas, ix = fx | 0, tx = suave(fx - ix), jx = (ix + 1) % celulas;
+        const a = g[l0 + ix] + (g[l0 + jx] - g[l0 + ix]) * tx;
+        const b = g[l1 + ix] + (g[l1 + jx] - g[l1 + ix]) * tx;
+        saida[y * N + x] += (a + (b - a) * ty) * peso;
+      }
+    }
+  }
+  return saida.map((v) => v / soma);
+}
+const nuvem = ruido(4, 5);
+const renda = ruido(10, 3);
+
+/* espuma: paredes entre bolhas (distância ao 2º ponto menos distância ao 1º) */
+const bolhas = (() => {
+  const saida = new Float32Array(N * N), pts = [];
+  for (let gy = 0; gy < 11; gy++) for (let gx = 0; gx < 11; gx++)
+    pts.push((gx + Math.random()) * N / 11, (gy + Math.random()) * N / 11);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const k = y * N + x;
+    const qx = x + (renda[k] - 0.5) * 26, qy = y + (renda[((y + 99) & M) * N + x] - 0.5) * 26;
+    let a = 1e9, b = 1e9;
+    for (let i = 0; i < pts.length; i += 2) {
+      let dx = Math.abs(qx - pts[i]), dy = Math.abs(qy - pts[i + 1]);
+      if (dx > N / 2) dx = N - dx; if (dy > N / 2) dy = N - dy;
+      const d = dx * dx + dy * dy;
+      if (d < a) { b = a; a = d; } else if (d < b) b = d;
+    }
+    saida[k] = Math.sqrt(b) - Math.sqrt(a);
+  }
+  return saida;
+})();
+
+/* ---------------- a areia ---------------- */
+let L = 0, A = 0, DPR = 1;      // tela
+let w = 0, h = 0, esc = 1;      // campo da simulação
+let relevo, marca, molhado, espuma, base, grao, agua, pico;
+let campo, campoCtx, imagem, px, textura, rendaPerto, rendaLonge;
+
+function montar() {
+  L = innerWidth; A = innerHeight;
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  tela.width = Math.round(L * DPR); tela.height = Math.round(A * DPR);
+  esc = Math.min(1, Math.sqrt(165000 / (L * A)));
+  w = Math.max(80, Math.round(L * esc)); h = Math.max(80, Math.round(A * esc));
+
+  relevo = new Float32Array(w * h);     // sulcos (−) e bordas (+)
+  marca = new Uint8Array(w * h);        // onde a mão do visitante passou
+  molhado = new Float32Array(w * h);
+  espuma = new Float32Array(w * h);     // o fio que a onda larga no ponto mais alto
+  base = new Float32Array(w * h);
+  grao = new Float32Array(w * h);
+  agua = new Float32Array(w);
+  pico = new Float32Array(w);
+
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    const n = nuvem[((y >> 1) & M) * N + ((x >> 1) & M)];
+    // ondulação deixada pelo vento, mais forte longe da água
+    const seco = suave(1 - y / (h * 0.55));
+    const vento = Math.sin(y * 0.34 + n * 17 + x * 0.045) * 0.022 * seco;
+    base[i] = (nuvem[(y & M) * N + ((x + 90) & M)] - 0.5) * 0.12 + (n - 0.5) * 0.16 + vento;
+    grao[i] = (Math.random() - 0.5) * 0.075;
+  }
+
+  campo = document.createElement('canvas');
+  campo.width = w; campo.height = h;
+  campoCtx = campo.getContext('2d');
+  imagem = campoCtx.createImageData(w, h);
+  px = imagem.data;
+  for (let i = 3; i < px.length; i += 4) px[i] = 255;
+
+  // a espuma se desfaz com a distância da beira: tabela por linha de profundidade
+  rendaPerto = new Float32Array(h + 1); rendaLonge = new Float32Array(h + 1);
+  for (let k = 0; k <= h; k++) {
+    rendaPerto[k] = Math.exp(-k / (h * 0.045));
+    rendaLonge[k] = Math.exp(-k / (h * 0.15));
+  }
+
+  // grão fino na resolução da tela
+  const q = document.createElement('canvas'); q.width = q.height = 256;
+  const qc = q.getContext('2d'), qi = qc.createImageData(256, 256);
+  for (let i = 0; i < qi.data.length; i += 4) {
+    const claro = Math.random() < 0.5;
+    qi.data[i] = qi.data[i + 1] = claro ? 255 : 70; qi.data[i + 2] = claro ? 240 : 40;
+    qi.data[i + 3] = Math.random() * (claro ? 22 : 13);
+  }
+  qc.putImageData(qi, 0, 0);
+  textura = ctx.createPattern(q, 'repeat');
+}
+
+/* cava um ponto: fundo no meio, areia empurrada para as bordas */
+function cavar(cx, cy, r, fundo, doVisitante) {
+  const R = r * 1.9;
+  const x0 = Math.max(1, Math.floor(cx - R)), x1 = Math.min(w - 2, Math.ceil(cx + R));
+  const y0 = Math.max(1, Math.floor(cy - R)), y1 = Math.min(h - 2, Math.ceil(cy + R));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const d = Math.hypot(x - cx, y - cy) + grao[y * w + x] * 9;
+    const i = y * w + x;
+    if (d < r) {
+      const f = -fundo * (1 - (d / r) * (d / r));
+      if (f < relevo[i]) relevo[i] = f;
+      if (doVisitante) marca[i] = 1;
+    } else if (d < R && relevo[i] >= 0) {
+      const b = fundo * 0.34 * Math.sin((d - r) / (R - r) * Math.PI);
+      if (b > relevo[i]) relevo[i] = b;
+    }
+  }
+}
+
+function riscar(ax, ay, bx, by, r, fundo, doVisitante) {
+  const passos = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (r * 0.35)));
+  for (let k = 1; k <= passos; k++) {
+    const t = k / passos;
+    cavar(ax + (bx - ax) * t, ay + (by - ay) * t, r, fundo, doVisitante);
+  }
+}
+
+/* o título não fica por cima da obra: é escrito na areia e a primeira onda o leva */
+function escrever(texto, cy, tamanho) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const t = c.getContext('2d', { willReadFrequently: true });
+  t.font = 'italic ' + tamanho + 'px Georgia, "Times New Roman", serif';
+  t.textAlign = 'center'; t.textBaseline = 'middle'; t.lineJoin = 'round';
+  t.translate(w / 2, cy); t.rotate(-0.035);
+  const ler = () => t.getImageData(0, 0, w, h).data;
+  t.lineWidth = tamanho * 0.085; t.strokeText(texto, 0, 0); t.fillText(texto, 0, 0);
+  const larga = ler();
+  t.globalCompositeOperation = 'copy';
+  t.fillText(texto, 0, 0);
+  const letra = ler();
+  for (let i = 0; i < relevo.length; i++) {
+    const a = letra[i * 4 + 3] / 255, b = larga[i * 4 + 3] / 255;
+    if (a > 0.3) relevo[i] = Math.min(relevo[i], -0.85 * a + grao[i] * 2);
+    else if (b > 0.1) relevo[i] = Math.max(relevo[i], 0.24 * b);
+  }
+  // amacia a borda, como areia que escorre
+  for (let v = 0; v < 2; v++) for (let i = w + 1; i < relevo.length - w - 1; i++) {
+    if (letra[i * 4 + 3] || larga[i * 4 + 3]) relevo[i] = (relevo[i] * 2 + relevo[i - 1] + relevo[i + 1] + relevo[i - w] + relevo[i + w]) / 6;
+  }
+}
+
+/* ---------------- as ondas ---------------- */
+const DURACAO = CALMO ? 17 : 12.5;
+let ondas = [], proxima = 0, quantas = 0;
+const NIVEL = 0.84;               // onde o mar descansa
+
+function novaOnda(t) {
+  quantas++;
+  // a primeira só avisa, a segunda leva o título; depois, uma grande de vez em quando
+  let forca;
+  if (quantas === 1) forca = 0.26;
+  else if (quantas === 2) forca = 0.68;
+  else forca = quantas % 4 === 0 ? 0.56 + Math.random() * 0.17 : 0.2 + Math.random() * 0.3;
+  ondas.push({ t, forca, s: Math.random() * N, torto: (Math.random() - 0.5) * 0.12, virou: false });
+  proxima = t + (CALMO ? 11 : 7.2) + Math.random() * 2.6;
+}
+
+function amostra(campoN, x, linha) {
+  const i = Math.floor(x), f = x - i, l = (linha & M) * N;
+  return campoN[l + (i & M)] * (1 - f) + campoN[l + ((i + 1) & M)] * f;
+}
+
+function subir(p) {
+  if (p <= 0 || p >= 1) return 0;
+  if (p < 0.34) return 1 - Math.pow(1 - p / 0.34, 2.3);
+  return Math.pow(1 - suave((p - 0.34) / 0.66), 1.15);
+}
+
+let alcance = 0, enchendo = 0;    // para o som
+function moverAgua(t) {
+  if (t >= proxima) novaOnda(t);
+  let maior = 0; enchendo = 0;
+  for (let x = 0; x < w; x++) {
+    agua[x] = h * NIVEL + (amostra(nuvem, x * 90 / w + t * 1.1, 40) - 0.5) * h * 0.09;
+  }
+  for (const o of ondas) {
+    const p = (t - o.t) / DURACAO;
+    const altura = subir(p);
+    if (p < 0.34) enchendo = Math.max(enchendo, o.forca * (1 - p / 0.34));
+    maior = Math.max(maior, altura * o.forca);
+    const larga = !o.virou && p >= 0.34;
+    for (let x = 0; x < w; x++) {
+      const u = x / w;
+      const lobo = amostra(nuvem, u * 110 + o.s, o.s | 0) * 0.62 + amostra(nuvem, u * 300 + o.s * 3, 77) * 0.2;
+      const frente = h * NIVEL - h * altura * (o.forca * (0.66 + lobo * 0.72) + (u - 0.5) * o.torto);
+      if (altura > 0 && frente < agua[x]) agua[x] = frente;
+      if (larga) {
+        const y = limitar(Math.round(frente), 1, h - 2);
+        for (let k = -1; k <= 1; k++) espuma[(y + k) * w + x] = Math.max(espuma[(y + k) * w + x], 0.75 - Math.abs(k) * 0.35);
+      }
+    }
+    if (larga) o.virou = true;
+  }
+  alcance = maior;
+  ondas = ondas.filter((o) => t - o.t < DURACAO);
+}
+
+/* ---------------- conchas: a única memória ---------------- */
+const CHAVE = 'eden-digital:mare:conchas';
+const MAXIMO = 420;
+let conchas = [], sujo = false;
+function lembrar() {
+  try {
+    const v = JSON.parse(localStorage.getItem(CHAVE) || '[]');
+    if (Array.isArray(v)) conchas = v.filter((c) => Array.isArray(c) && c.length === 3 && c.every(Number.isFinite)).slice(-MAXIMO)
+      .map(([x, y, s]) => ({ x, y, s, nova: 0 }));
+  } catch { /* sem armazenamento, a praia só lembra desta visita */ }
+}
+function guardar() {
+  botaoLimpar.hidden = conchas.length === 0;
+  if (!sujo) return;
+  sujo = false;
+  try { localStorage.setItem(CHAVE, JSON.stringify(conchas.map((c) => [+c.x.toFixed(4), +c.y.toFixed(4), +c.s.toFixed(4)]))); } catch { /* idem */ }
+}
+function deixarConcha(x, y, t) {
+  const nx = limitar((x + (Math.random() - 0.5) * 7) / w, 0.01, 0.99);
+  const ny = limitar((y + (Math.random() - 0.5) * 7) / h, 0.02, 0.98);
+  for (const c of conchas) if (Math.hypot((c.x - nx) * L, (c.y - ny) * A) < 11) return;
+  conchas.push({ x: nx, y: ny, s: Math.random(), nova: t });
+  if (conchas.length > MAXIMO) conchas.shift();
+  sujo = true;
+}
+
+const TONS = ['#f6e9dc', '#efd2bd', '#e6b9a4', '#fbf5ea', '#cfa98f', '#d9d3cc', '#a98e86'];
+function desenharConcha(c, t) {
+  const x = c.x * L, y = c.y * A;
+  const s = c.s, tipo = (s * 97 | 0) % 5, r = 3.4 + (s * 31 % 1) * 3.8;
+  const coluna = limitar((c.x * w) | 0, 0, w - 1);
+  const fundo = c.y * h - agua[coluna];
+  const visivel = fundo > 0 ? limitar(1 - fundo / (h * 0.16), 0, 1) * 0.8 : 1;
+  const surgir = c.nova ? suave((t - c.nova) / 2.5) : 1;
+  if (visivel * surgir < 0.02) return;
+  ctx.save();
+  ctx.globalAlpha = visivel * surgir;
+  ctx.translate(x, y); ctx.rotate(s * 41);
+  ctx.fillStyle = 'rgba(84, 56, 30, 0.34)';
+  const a = -s * 41;                                 // sombra sempre para o mesmo lado
+  ctx.beginPath(); ctx.ellipse(Math.cos(a + 0.7) * 1.8, Math.sin(a + 0.7) * 1.8, r * 1.02, r * 0.86, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = TONS[(s * 211 | 0) % TONS.length];
+  ctx.strokeStyle = 'rgba(120, 78, 56, 0.5)'; ctx.lineWidth = 0.55;
+  if (tipo < 3) {                                    // leque
+    ctx.beginPath(); ctx.moveTo(0, r * 0.95);
+    for (let k = 0; k <= 8; k++) {
+      const g = Math.PI * (1.08 + k / 8 * 0.84), q = r * (k % 2 ? 1.12 : 1.02);
+      ctx.lineTo(Math.cos(g) * q, Math.sin(g) * q + r * 0.12);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    for (let k = 1; k < 6; k++) {
+      const g = Math.PI * (1.08 + k / 6 * 0.84);
+      ctx.moveTo(0, r * 0.8); ctx.lineTo(Math.cos(g) * r * 0.9, Math.sin(g) * r * 0.9 + r * 0.12);
+    }
+    ctx.stroke();
+  } else if (tipo === 3) {                           // caracol
+    ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.84, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    for (let k = 0; k < 22; k++) { const g = k * 0.55, q = r * 0.8 * (1 - k / 23); ctx.lineTo(Math.cos(g) * q, Math.sin(g) * q * 0.84); }
+    ctx.stroke();
+  } else {                                           // seixo
+    ctx.beginPath(); ctx.ellipse(0, 0, r * 0.95, r * 0.7, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.beginPath(); ctx.ellipse(-r * 0.25, -r * 0.2, r * 0.35, r * 0.2, 0, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+/* ---------------- maçaricos: correm da onda e voltam atrás dela ---------------- */
+const aves = [];
+function soltarAves() {
+  const n = L < 640 ? 3 : 5;
+  for (let i = 0; i < n; i++) aves.push({
+    x: 0.1 + Math.random() * 0.22 + i * 0.035, y: 0.6, ang: 0, vel: 0, passo: 0, lado: 1,
+    folga: 0.035 + Math.random() * 0.06, rumo: 1, pausa: Math.random() * 2, bico: 0, px: 0, py: 0
+  });
+  for (const a of aves) { a.px = a.x * w; a.py = a.y * h; }
+}
+function moverAve(a, dt, t) {
+  const col = limitar((a.x * w) | 0, 0, w - 1);
+  const beira = agua[col] / h;
+  let dx = 0, dy = 0, pressa = 0;
+  const distancia = beira - a.y;
+  if (distancia < a.folga * 0.8) { dy = -1; dx = a.rumo * 0.35; pressa = distancia < a.folga * 0.3 ? 2.6 : 1.3; }         // a onda vem
+  else if (distancia > a.folga * 2.1) { dy = 1; dx = a.rumo * 0.5; pressa = 0.72; }   // a onda foi
+  else if (a.pausa > 0) { a.pausa -= dt; a.bico = Math.max(0, Math.sin(t * 9 + a.folga * 90)); }
+  else { dx = a.rumo; dy = Math.sin(t * 0.8 + a.folga * 200) * 0.4; pressa = 0.45; if (Math.random() < dt * 0.9) a.pausa = 0.6 + Math.random() * 1.8; }
+  if (pressa) a.bico = 0;
+
+  if (mao.perto) {                                  // ninguém gosta de um dedo gigante
+    const mx = a.x * L - mao.x, my = a.y * A - mao.y, d = Math.hypot(mx, my);
+    if (d < 90) { dx = mx / (d + 1); dy = my / (d + 1) - 0.2; pressa = 1.15; a.rumo = Math.sign(dx) || 1; }
+  }
+  for (const b of aves) if (b !== a) {
+    const bx = (a.x - b.x) * L, by = (a.y - b.y) * A, d = Math.hypot(bx, by);
+    if (d < 26 && pressa) { dx += bx / (d + 1) * 0.6; dy += by / (d + 1) * 0.6; }
+  }
+  if (a.x > 0.96) a.rumo = -1; if (a.x < 0.04) a.rumo = 1;
+
+  const alvo = pressa * Math.min(A, 900) * 0.17;
+  a.vel += (alvo - a.vel) * Math.min(1, dt * 9);
+  if (pressa) {
+    let dif = Math.atan2(dy, dx) - a.ang;
+    dif = Math.atan2(Math.sin(dif), Math.cos(dif));
+    a.ang += dif * Math.min(1, dt * 8);
+  }
+  a.x = limitar(a.x + Math.cos(a.ang) * a.vel * dt / L, 0.015, 0.985);
+  a.y = limitar(a.y + Math.sin(a.ang) * a.vel * dt / A, 0.06, 0.95);
+  a.passo += a.vel * dt;
+
+  const gx = a.x * w, gy = a.y * h;                  // pegadas
+  if (Math.hypot(gx - a.px, gy - a.py) > 6.5 * Math.max(esc, 0.55)) {
+    a.px = gx; a.py = gy; a.lado = -a.lado;
+    const ox = gx - Math.sin(a.ang) * 2 * a.lado * esc, oy = gy + Math.cos(a.ang) * 2 * a.lado * esc;
+    for (const g of [-0.6, 0, 0.6]) riscar(ox, oy, ox + Math.cos(a.ang + g) * 2.6 * esc, oy + Math.sin(a.ang + g) * 2.6 * esc, 0.85, 0.42, false);
+  }
+}
+function desenharAve(a) {
+  const x = a.x * L, y = a.y * A;
+  ctx.save(); ctx.translate(x, y); ctx.scale(1.4, 1.4);
+  ctx.save(); ctx.translate(6, 5); ctx.rotate(a.ang);
+  ctx.fillStyle = 'rgba(78, 52, 30, 0.3)';
+  ctx.beginPath(); ctx.ellipse(0, 0, 8.5, 4.2, 0, 0, 7); ctx.ellipse(7.5, 0, 3, 2.5, 0, 0, 7); ctx.fill();
+  ctx.restore();
+  ctx.rotate(a.ang + Math.sin(a.passo * 0.5) * 0.05);
+  const p = Math.sin(a.passo * 0.42) * Math.min(1, a.vel / 40) * 4;
+  ctx.strokeStyle = '#33271f'; ctx.lineWidth = 1.1;
+  ctx.beginPath(); ctx.moveTo(-1, 2.6); ctx.lineTo(1 + p, 4.4); ctx.moveTo(-1, -2.6); ctx.lineTo(1 - p, -4.4); ctx.stroke();
+  ctx.fillStyle = '#6f5a48';                         // cauda
+  ctx.beginPath(); ctx.moveTo(-6, -2.2); ctx.lineTo(-12.5, -1.1); ctx.lineTo(-12.5, 1.1); ctx.lineTo(-6, 2.2); ctx.fill();
+  ctx.fillStyle = '#f4ede2';
+  ctx.beginPath(); ctx.ellipse(0, 0, 8.4, 4.7, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#a58a70';                         // dorso
+  ctx.beginPath(); ctx.ellipse(-1.6, 0, 7, 3.7, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(78, 58, 42, 0.75)'; ctx.lineWidth = 0.9;
+  ctx.beginPath(); ctx.moveTo(3, -2.3); ctx.quadraticCurveTo(-3, -3.6, -9, -0.7); ctx.moveTo(3, 2.3); ctx.quadraticCurveTo(-3, 3.6, -9, 0.7); ctx.stroke();
+  const cab = 7.6 + a.bico * 2.2;
+  ctx.strokeStyle = '#2c221b'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(cab + 2, 0); ctx.lineTo(cab + 7.4 - a.bico * 2.6, 0); ctx.stroke();
+  ctx.fillStyle = '#f4ede2'; ctx.beginPath(); ctx.arc(cab, 0, 3.1, 0, 7); ctx.fill();
+  ctx.fillStyle = '#b59a7f'; ctx.beginPath(); ctx.ellipse(cab - 0.5, 0, 2.5, 1.9, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#1f1813'; ctx.beginPath(); ctx.arc(cab + 1.1, -2, 0.7, 0, 7); ctx.arc(cab + 1.1, 2, 0.7, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
+/* ---------------- a mão ---------------- */
+const mao = { x: 0, y: 0, perto: false, dedos: new Map(), escreveu: false };
+const raio = () => Math.max(2.2, limitar(Math.min(L, A) * 0.0085, 4.5, 8) * esc);
+tela.addEventListener('pointerdown', (e) => {
+  tela.setPointerCapture(e.pointerId);
+  mao.dedos.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  mao.x = e.clientX; mao.y = e.clientY; mao.perto = true;
+  cavar(e.clientX * esc, e.clientY * esc, raio(), 0.85, true);
+  if (!mao.escreveu) { mao.escreveu = true; dica.classList.add('some'); }
+});
+tela.addEventListener('pointermove', (e) => {
+  mao.x = e.clientX; mao.y = e.clientY; mao.perto = true;
+  const d = mao.dedos.get(e.pointerId);
+  if (!d) return;
+  const pontos = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const p of pontos.length ? pontos : [e]) {
+    riscar(d.x * esc, d.y * esc, p.clientX * esc, p.clientY * esc, raio(), 0.85, true);
+    d.x = p.clientX; d.y = p.clientY;
+  }
+});
+const soltar = (e) => { mao.dedos.delete(e.pointerId); if (e.pointerType !== 'mouse') mao.perto = false; };
+tela.addEventListener('pointerup', soltar);
+tela.addEventListener('pointercancel', soltar);
+tela.addEventListener('pointerleave', () => { mao.perto = false; });
+
+botaoLimpar.addEventListener('click', () => { conchas = []; sujo = true; guardar(); botaoSom.focus({ preventScroll: true }); });
+
+/* ---------------- o mar, se você quiser ouvir ---------------- */
+let audio = null, ganho, filtro, chiado;
+botaoSom.addEventListener('click', async () => {
+  if (!audio) {
+    audio = new (window.AudioContext || window.webkitAudioContext)();
+    const n = audio.sampleRate * 6, b = audio.createBuffer(2, n, audio.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = b.getChannelData(c); let grave = 0;
+      for (let i = 0; i < n; i++) { grave = grave * 0.985 + (Math.random() * 2 - 1) * 0.12; d[i] = grave * 0.8 + (Math.random() * 2 - 1) * 0.1; }
+      for (let i = 0; i < 4000; i++) { const k = i / 4000; d[i] = d[i] * k + d[n - 4000 + i] * (1 - k); }
+    }
+    const fonte = audio.createBufferSource();
+    fonte.buffer = b; fonte.loop = true; fonte.loopEnd = 6 - 4000 / audio.sampleRate;
+    filtro = audio.createBiquadFilter(); filtro.type = 'lowpass'; filtro.frequency.value = 400;
+    ganho = audio.createGain(); ganho.gain.value = 0;
+    chiado = audio.createBiquadFilter(); chiado.type = 'highpass'; chiado.frequency.value = 60;
+    fonte.connect(filtro).connect(chiado).connect(ganho).connect(audio.destination);
+    fonte.start();
+  } else if (audio.state === 'running') await audio.suspend();
+  else await audio.resume();
+  const ligado = audio.state === 'running';
+  botaoSom.setAttribute('aria-pressed', ligado);
+  botaoSom.textContent = ligado ? 'silenciar o mar' : 'ouvir o mar';
+});
+function soar() {
+  if (!audio || audio.state !== 'running') return;
+  const t = audio.currentTime;
+  ganho.gain.setTargetAtTime(0.1 + enchendo * 0.75 + alcance * 0.2, t, 0.35);
+  filtro.frequency.setTargetAtTime(320 + enchendo * 3600 + alcance * 1100, t, 0.4);
+}
+
+/* ---------------- luz ---------------- */
+function pintar(t, dt) {
+  const seca = Math.exp(-dt / 15), some = Math.exp(-dt / 11);
+  const apaga = 1 - Math.exp(-dt * 1.15);
+  const v1 = (t * 7) | 0, v2 = (t * 4.5) | 0;
+  for (let y = 0; y < h; y++) {
+    const ya = y ? w : 0, yb = y < h - 1 ? w : 0;
+    const l1 = ((y + v2) & M) * N, l2 = ((y * 2 - v1) & M) * N;
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, j = i * 4;
+      const fundo = y - agua[x];
+      let r = relevo[i];
+
+      if (fundo > 0) {
+        molhado[i] = 1;
+        espuma[i] *= 0.9;
+        if (r !== 0) {
+          // a água leva a areia das bordas de volta para o sulco
+          if (marca[i]) {
+            if (r < -0.4 && Math.random() < dt * 0.019) deixarConcha(x, y, t);
+            if (r > -0.05) marca[i] = 0;
+          }
+          const viz = (relevo[i - (x ? 1 : 0)] + relevo[i + (x < w - 1 ? 1 : 0)] + relevo[i - ya] + relevo[i + yb]) * 0.25;
+          r += (viz * 0.8 - r) * apaga;
+          relevo[i] = r > -0.004 && r < 0.004 ? 0 : r;
+        }
+      } else if (molhado[i] > 0.002) { molhado[i] *= seca; espuma[i] *= some; }
+
+      const m = molhado[i];
+      const dx = relevo[i + (x < w - 1 ? 1 : 0)] - relevo[i - (x ? 1 : 0)] + base[i + (x < w - 1 ? 1 : 0)] - base[i - (x ? 1 : 0)];
+      const dy = relevo[i + yb] - relevo[i - ya] + base[i + yb] - base[i - ya];
+      let luz = 1 + (dx * 0.62 + dy * 0.5) * 0.62 + grao[i] * (1 - m * 0.45) + base[i] * 0.35;
+      if (r < 0) luz += r * 0.17;
+
+      // areia seca → molhada, com um pouco do céu refletido
+      let R = (246 - m * 66) * luz, G = (223 - m * 66) * luz, B = (182 - m * 53) * luz;
+      if (m > 0.55) { const c = (m - 0.55) * 0.42 * (0.7 + dy); R += (206 - R) * c; G += (212 - G) * c; B += (208 - B) * c; }
+
+      if (fundo > 0) {
+        const f = fundo / h;
+        const mexe = nuvem[l1 + ((x + v1) & M)], mexe2 = renda[l2 + ((x * 2 + v2) & M)];
+        const cor = limitar(0.12 + f * 1.8, 0, 0.94) * (fundo < 1 ? fundo : 1);
+        const brilho = (mexe - 0.5) * 50 + (mexe2 - 0.5) * 18;
+        R += (104 - f * 92 + brilho - R) * cor;
+        G += (184 - f * 66 + brilho - G) * cor;
+        B += (180 - f * 26 + brilho * 0.8 - B) * cor;
+
+        // renda de espuma: densa na frente, rasgada atrás
+        const k = fundo | 0, perto = rendaPerto[k], longe = rendaLonge[k];
+        let e = (4.6 + (mexe2 - 0.5) * 8 - fundo) * 0.6;
+        e = (e > 1 ? 1 : e < 0 ? 0 : e) * (fundo < 1 ? fundo : 1);
+        if (longe > 0.02) {
+          const jx = (nuvem[((y >> 1) & M) * N + ((x >> 1) & M)] * 70 + mexe * 9) | 0;
+          const jy = (nuvem[(((y >> 1) + 90) & M) * N + (((x >> 1) + 40) & M)] * 70) | 0;
+          const parede = bolhas[((y - (agua[x] | 0) + jy) & M) * N + ((x + jx) & M)];
+          const largura = 1.1 + perto * 5.5 + (mexe - 0.42) * 7 * longe;
+          let v = 1 - parede / (largura > 0.4 ? largura : 0.4);
+          if (v > 0) { v *= 1.9; v = (v > 1 ? 1 : v) * (perto + longe * 0.62); if (v > e) e = v > 0.96 ? 0.96 : v; }
+          const veu = perto * 0.4; if (veu > e) e = veu;
+        }
+        R += (255 - R) * e; G += (253 - G) * e; B += (247 - B) * e;
+      } else {
+        const e = espuma[i] * (renda[(y & M) * N + (x & M)] > 0.42 ? 0.8 : 0.25);
+        if (e > 0.01) { R += (252 - R) * e; G += (246 - G) * e; B += (234 - B) * e; }
+        if (fundo > -4) { const s = 1 - (4 + fundo) * 0.028; R *= s; G *= s; B *= s; }
+      }
+      px[j] = R; px[j + 1] = G; px[j + 2] = B;       // o vetor já corta em 0–255
+    }
+  }
+  campoCtx.putImageData(imagem, 0, 0);
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(campo, -1.5, -1.5, L + 3, A + 3);   // sobra: a borda suavizada ficaria translúcida
+  ctx.fillStyle = textura; ctx.fillRect(0, 0, L, A);
+  for (const c of conchas) desenharConcha(c, t);
+  for (const a of aves) desenharAve(a);
+  // sol baixo, vindo do canto de cima
+  const g = ctx.createLinearGradient(0, 0, L * 0.8, A);
+  g.addColorStop(0, 'rgba(255, 238, 196, 0.26)'); g.addColorStop(0.55, 'rgba(255, 226, 170, 0)'); g.addColorStop(1, 'rgba(40, 70, 90, 0.07)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, L, A);
+}
+
+/* ---------------- o tempo ---------------- */
+let agora = 0, antes = 0, salvo = 0;
+function quadro(ms) {
+  const dt = Math.min(0.05, (ms - antes) / 1000 || 0.016); antes = ms;
+  agora += dt;
+  moverAgua(agora);
+  for (const a of aves) moverAve(a, dt, agora);
+  pintar(agora, dt);
+  soar();
+  if (agora - salvo > 1) { salvo = agora; guardar(); }
+  requestAnimationFrame(quadro);
+}
+
+let espera;
+addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(montar, 180); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { guardar(); if (audio && audio.state === 'running') ganho.gain.setTargetAtTime(0, audio.currentTime, 0.2); }
+});
+
+montar();
+lembrar();
+soltarAves();
+escrever('maré', h * 0.4, Math.min(w * 0.27, h * 0.42));
+proxima = 2.2;
+guardar();
+requestAnimationFrame(quadro);
+</script>
+</body>
+</html>

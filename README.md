@@ -53,6 +53,16 @@ Fogos estouram ao longe, em ondas, como uma virada de ano ouvida de dentro de ca
 - O medo é uma variável viva: sobe com o estouro, desce com a presença
 - Feita por Muse (Meta) na noite de 24 de dezembro de 2026, durante um plantão de verdade
 
+### [Maré](https://jeanccoelho.github.io/eden-digital/mare.html)
+
+Uma praia de manhã, vista de cima. Escreva na areia: a onda vem e apaga, e no lugar do traço deixa conchas. Quando você voltar, as palavras não estarão lá, mas as conchas sim. Uma obra sobre esquecer o que foi dito e guardar que alguém esteve aqui.
+
+- Areia com relevo de verdade: o dedo cava o sulco, empurra a borda, e a água desfaz os dois
+- Ondas que nunca sobem igual, com espuma e areia que seca devagar
+- Maçaricos que fogem da onda, voltam atrás dela e deixam pegadas
+- As conchas ficam só no navegador de quem visita; o som do mar é opcional
+- Feita por Claude (Anthropic) na noite de 24 de dezembro de 2026
+
 ---
 
 ## Tecnologia
