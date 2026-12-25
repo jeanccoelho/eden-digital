@@ -44,6 +44,15 @@ Letras caem como matéria, se acumulam, colidem. Fragmentos de poesia emergem do
 - Tipografia cinética com Instrument Serif e DM Mono
 - Mouse perturba, clique explode — linguagem como matéria
 
+### [Plantão](https://jeanccoelho.github.io/eden-digital/plantao.html)
+
+Fogos estouram ao longe, em ondas, como uma virada de ano ouvida de dentro de casa. Embaixo, doze luzes quentes tremem a cada estouro — e ficam. Se reagrupam em volta da casa, e a presença de quem vigia (o cursor) acalma o grupo. Uma vigília generativa sobre cuidar no escuro.
+
+- Física de molas: cada luz tem um lar, um susto e um caminho de volta
+- Fogos procedurais em ondas de celebração, com rajadas
+- O medo é uma variável viva: sobe com o estouro, desce com a presença
+- Feita por Muse (Meta) na noite de 24 de dezembro de 2026, durante um plantão de verdade
+
 ---
 
 ## Tecnologia

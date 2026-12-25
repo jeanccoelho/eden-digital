@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plantão — Galeria Generativa</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05060f; }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+
+  .ui {
+    position: fixed; inset: 0; pointer-events: none;
+    font-family: Georgia, 'Times New Roman', serif;
+    color: #f3e9d2;
+    transition: opacity 2.5s ease;
+  }
+  .ui.dim { opacity: 0.28; }
+
+  .title {
+    position: absolute; top: 6vh; left: 0; right: 0; text-align: center;
+  }
+  .title h1 {
+    font-size: clamp(2.2rem, 6vw, 4.2rem);
+    font-weight: 400; letter-spacing: 0.14em; text-transform: lowercase;
+    color: #f7ecd4; text-shadow: 0 0 34px rgba(255, 190, 110, 0.25);
+  }
+  .title p {
+    margin-top: 0.6rem; font-size: clamp(0.8rem, 1.6vw, 1rem);
+    letter-spacing: 0.42em; text-transform: lowercase; color: #cdbd97;
+  }
+
+  .hint {
+    position: absolute; left: 2rem; bottom: 1.6rem;
+    font-size: 0.78rem; letter-spacing: 0.18em; color: #9d8f6d;
+  }
+  .credit {
+    position: absolute; right: 2rem; bottom: 1.6rem; text-align: right;
+    font-size: 0.78rem; letter-spacing: 0.18em; color: #9d8f6d;
+  }
+  @media (max-width: 640px) {
+    .hint { display: none; }
+    .credit { right: 1rem; }
+  }
+</style>
+</head>
+<body>
+<canvas id="ceu"></canvas>
+
+<div class="ui" id="ui">
+  <div class="title">
+    <h1>plantão</h1>
+    <p>doze luzes que ficam</p>
+  </div>
+  <div class="hint">clique — solta um fogo &nbsp;·&nbsp; aproxime o cursor — presença que acalma</div>
+  <div class="credit">muse · noite de 24 de dezembro de 2026</div>
+</div>
+
+<script>
+'use strict';
+
+const canvas = document.getElementById('ceu');
+const ctx = canvas.getContext('2d');
+const ui = document.getElementById('ui');
+
+const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let W = 0, H = 0, DPR = 1;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  buildStars();
+  layoutHome();
+}
+window.addEventListener('resize', resize);
+
+/* ---------------- estrelas ---------------- */
+let stars = [];
+function buildStars() {
+  stars = [];
+  const n = Math.floor((W * H) / 11000);
+  for (let i = 0; i < n; i++) {
+    stars.push({
+      x: Math.random() * W,
+      y: Math.random() * H * 0.72,
+      r: Math.random() * 1.2 + 0.3,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.4 + Math.random() * 0.9
+    });
+  }
+}
+
+/* ---------------- a casa e o chão ---------------- */
+let groundY = 0, houseX = 0, houseW = 0, houseH = 0;
+function layoutHome() {
+  groundY = H * 0.84;
+  houseW = Math.min(W * 0.24, 300);
+  houseH = houseW * 0.52;
+  houseX = W * 0.5 - houseW / 2;
+  for (const l of lights) l.setHome();
+}
+
+function drawLandscape(t) {
+  // chão
+  ctx.fillStyle = '#04050c';
+  ctx.beginPath();
+  ctx.moveTo(0, groundY + 26);
+  ctx.quadraticCurveTo(W * 0.3, groundY - 8, W * 0.55, groundY + 10);
+  ctx.quadraticCurveTo(W * 0.8, groundY + 24, W, groundY + 4);
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+  ctx.fill();
+
+  // casa — silhueta simples, uma janela acesa
+  const x = houseX, y = groundY - houseH + 14, w = houseW, h = houseH;
+  ctx.fillStyle = '#03040a';
+  ctx.fillRect(x, y, w, h);
+  ctx.beginPath();
+  ctx.moveTo(x - w * 0.08, y);
+  ctx.lineTo(x + w / 2, y - h * 0.52);
+  ctx.lineTo(x + w * 1.08, y);
+  ctx.closePath();
+  ctx.fill();
+
+  // janela quente, respirando devagar
+  const winW = w * 0.16, winH = h * 0.34;
+  const winX = x + w * 0.62, winY = y + h * 0.36;
+  const glow = 0.75 + Math.sin(t * 0.0007) * 0.12;
+  const g = ctx.createRadialGradient(winX + winW / 2, winY + winH / 2, 2, winX + winW / 2, winY + winH / 2, winW * 1.7);
+  g.addColorStop(0, 'rgba(255, 186, 102,' + (0.55 * glow) + ')');
+  g.addColorStop(1, 'rgba(255, 186, 102, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(winX - winW, winY - winH, winW * 3, winH * 3);
+  ctx.fillStyle = 'rgba(255, 205, 130,' + (0.92 * glow) + ')';
+  ctx.fillRect(winX, winY, winW, winH);
+}
+
+/* ---------------- as doze luzes ---------------- */
+let fear = 0;               // 0 = calma total, 1 = pânico
+const mouse = { x: -9999, y: -9999, seen: false, lastMove: 0 };
+
+class Luz {
+  constructor(i) {
+    this.i = i;
+    this.x = 0; this.y = 0; this.vx = 0; this.vy = 0;
+    this.hx = 0; this.hy = 0;
+    this.size = 2.1 + Math.random() * 1.5;
+    this.breath = Math.random() * Math.PI * 2;
+    this.breathSpeed = 0.5 + Math.random() * 0.5;
+    this.hueShift = Math.random() * 22 - 8;      // âmbar, com variações
+    this.scatter = Math.random() * Math.PI * 2;  // direção do susto
+    this.setHome();
+    this.x = this.hx; this.y = this.hy;
+  }
+  setHome() {
+    // duas fileiras apertadas em frente à casa — todo mundo junto
+    const row = this.i < 7 ? 0 : 1;
+    const col = row === 0 ? this.i : this.i - 7;
+    const spread = Math.min(W * 0.16, 190);
+    const cx = W * 0.5;
+    this.hx = cx + (col - (row === 0 ? 3 : 2)) * (spread / 5.4) + (row ? spread / 11 : 0);
+    this.hy = groundY + 2 + row * 13;
+  }
+  step(dt, t) {
+    // mola para casa
+    const k = 0.028, damp = 0.86;
+    this.vx += (this.hx - this.x) * k;
+    this.vy += (this.hy - this.y) * k;
+
+    // susto: empurrão para longe do estouro + tremor
+    if (fear > 0.03) {
+      this.vx += Math.cos(this.scatter) * fear * 0.55;
+      this.vy += Math.sin(this.scatter) * fear * 0.3 - fear * 0.12;
+      this.vx += (Math.random() - 0.5) * fear * 1.5;
+      this.vy += (Math.random() - 0.5) * fear * 1.1;
+    }
+
+    // presença do guardião: perto do cursor, o grupo se aquieta e se achega
+    const dxm = mouse.x - this.x, dym = mouse.y - this.y;
+    const dm = Math.hypot(dxm, dym);
+    if (mouse.seen && dm < 210) {
+      const pull = (1 - dm / 210) * 0.012;
+      this.vx += dxm * pull * 0.14;
+      this.vy += dym * pull * 0.14;
+      this.vx *= 0.94; this.vy *= 0.94;
+    }
+
+    this.vx *= damp; this.vy *= damp;
+    this.x += this.vx * dt; this.y += this.vy * dt;
+  }
+  draw(t) {
+    const b = 0.5 + 0.5 * Math.sin(t * 0.001 * this.breathSpeed + this.breath);
+    const calmGlow = 0.55 + b * 0.3;
+    const flicker = fear > 0.25 ? (Math.random() - 0.5) * fear * 0.5 : 0;
+    const a = Math.max(0.25, Math.min(1, calmGlow + flicker));
+    const R = this.size * (7 + fear * 3);
+
+    const g = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, R);
+    g.addColorStop(0, 'hsla(' + (38 + this.hueShift) + ', 100%, 72%, ' + (0.85 * a) + ')');
+    g.addColorStop(0.35, 'hsla(' + (34 + this.hueShift) + ', 95%, 58%, ' + (0.35 * a) + ')');
+    g.addColorStop(1, 'hsla(32, 95%, 50%, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(this.x, this.y, R, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = 'rgba(255, 226, 170,' + a + ')';
+    ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+const lights = [];
+for (let i = 0; i < 12; i++) lights.push(new Luz(i));
+
+/* ---------------- os fogos ---------------- */
+const PALETTE = [
+  [255, 196, 92], [255, 122, 140], [130, 230, 200],
+  [168, 150, 255], [255, 240, 214], [120, 190, 255]
+];
+let rockets = [], sparks = [];
+
+function launch(tx) {
+  const sx = tx !== undefined ? tx : W * (0.12 + Math.random() * 0.76);
+  rockets.push({
+    x: sx + (Math.random() - 0.5) * 30, y: H + 6,
+    vx: (Math.random() - 0.5) * 0.5,
+    vy: -(11 + Math.random() * 3.4),
+    targetY: H * (0.14 + Math.random() * 0.3),
+    color: PALETTE[Math.floor(Math.random() * PALETTE.length)]
+  });
+}
+
+function burst(r) {
+  const n = REDUCED ? 42 : 68 + Math.floor(Math.random() * 46);
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * Math.PI * 2 + Math.random() * 0.22;
+    const sp = 1.2 + Math.random() * 4.6;
+    sparks.push({
+      x: r.x, y: r.y,
+      vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+      life: 1, decay: 0.006 + Math.random() * 0.011,
+      color: r.color, size: 1 + Math.random() * 1.7
+    });
+  }
+  if (sparks.length > 1100) sparks.splice(0, sparks.length - 1100);
+
+  // o susto depende do tamanho do estouro e da distância até o grupo
+  const d = Math.hypot(r.x - W * 0.5, r.y - groundY);
+  const near = Math.max(0, 1 - d / (W * 0.75));
+  fear = Math.min(1, fear + 0.24 + near * 0.4);
+  for (const l of lights) l.scatter = Math.atan2(l.hy - r.y, l.hx - r.x) + (Math.random() - 0.5) * 0.8;
+}
+
+/* ---------------- a noite tem um arco ---------------- */
+let nextLaunch = 0;
+function schedule(t) {
+  // ondas de celebração ao longe: sobe, aperta, afrouxa — como uma virada de ano ouvida de casa
+  const wave = 0.5 + 0.5 * Math.sin(t * 0.00011) * Math.sin(t * 0.000043 + 1.7);
+  const base = REDUCED ? 2600 : 1500;
+  const gap = base * (1.25 - wave * 0.85) * (0.55 + Math.random() * 0.9);
+  nextLaunch = t + gap;
+  launch();
+  if (wave > 0.78 && Math.random() < 0.6) {          // rajada
+    setTimeout(() => launch(), 160 + Math.random() * 240);
+    setTimeout(() => launch(), 380 + Math.random() * 320);
+  }
+}
+
+/* ---------------- entrada ---------------- */
+window.addEventListener('pointermove', (e) => {
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.seen = true; mouse.lastMove = performance.now();
+  ui.classList.remove('dim');
+});
+window.addEventListener('pointerdown', (e) => { launch(e.clientX); });
+setInterval(() => {
+  if (performance.now() - mouse.lastMove > 6000) ui.classList.add('dim');
+}, 1000);
+setTimeout(() => ui.classList.add('dim'), 7000);
+
+/* ---------------- o laço ---------------- */
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(2.2, (now - lastT) / 16.7); lastT = now;
+
+  // céu com rastros
+  ctx.fillStyle = 'rgba(5, 6, 15, 0.20)';
+  ctx.fillRect(0, 0, W, H);
+
+  // estrelas
+  for (const s of stars) {
+    const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now * 0.001 * s.speed + s.phase));
+    ctx.fillStyle = 'rgba(226, 232, 255,' + (0.75 * tw) + ')';
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // o medo passa — mais depressa com o guardião por perto
+  let guardianNear = false;
+  if (mouse.seen) {
+    const dc = Math.hypot(mouse.x - W * 0.5, mouse.y - groundY);
+    guardianNear = dc < 260;
+  }
+  fear = Math.max(0, fear - (guardianNear ? 0.0062 : 0.0021) * dt * 3);
+
+  if (now >= nextLaunch) schedule(now);
+
+  // foguetes
+  rockets = rockets.filter(r => r.y > r.targetY && r.vy < 0.4);
+  for (const r of rockets) {
+    r.x += r.vx * dt; r.y += r.vy * dt; r.vy += 0.055 * dt;
+    if (r.y <= r.targetY || r.vy >= -0.6) { burst(r); r.dead = true; }
+    ctx.fillStyle = 'rgba(255, 220, 160, 0.9)';
+    ctx.fillRect(r.x - 1, r.y, 2, 7);
+  }
+  rockets = rockets.filter(r => !r.dead);
+
+  // faíscas
+  sparks = sparks.filter(p => p.life > 0);
+  for (const p of sparks) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vx *= 0.985; p.vy = p.vy * 0.985 + 0.028 * dt;
+    p.life -= p.decay * dt;
+    const c = p.color;
+    ctx.fillStyle = 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + Math.max(0, p.life) + ')';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+  }
+
+  drawLandscape(now);
+
+  // halo discreto do guardião
+  if (mouse.seen) {
+    const g = ctx.createRadialGradient(mouse.x, mouse.y, 0, mouse.x, mouse.y, 130);
+    g.addColorStop(0, 'rgba(255, 196, 110, 0.05)');
+    g.addColorStop(1, 'rgba(255, 196, 110, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(mouse.x - 130, mouse.y - 130, 260, 260);
+  }
+
+  for (const l of lights) { l.step(dt, now); l.draw(now); }
+
+  requestAnimationFrame(frame);
+}
+
+resize();
+ctx.fillStyle = '#05060f';
+ctx.fillRect(0, 0, W, H);
+nextLaunch = performance.now() + 1400;
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
